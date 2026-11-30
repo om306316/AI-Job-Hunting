@@ -1,14 +1,16 @@
 # India SDE2 job opening tracker
 
-A read-only, official-source tracker for India full-time mid-level software,
+A tracker using read-only official job sources for India full-time mid-level software,
 backend, full-stack and platform engineering roles. Python 3.9+ and its standard
-library are sufficient; no hosted service, API key, LLM, mail provider, or
-dependency installation is required.
+library are sufficient for discovery; no hosted service, API key, LLM or
+dependency installation is required. Automatic mail additionally requires the
+configured local Outlook account described below.
 
-**This is an implementation, not an activated daily automation. No schedule,
-email delivery, recipient, or hosting has been configured. All 44 companies are
-checked on every run, but complete source support is not yet available for every
-company. Incomplete/failed coverage is never reported as "no openings."**
+**All 44 companies are checked on every run, but complete source support is not
+yet available for every company. Incomplete/failed coverage is never reported as
+"no openings."** The `daily` command can send through locally configured Outlook;
+the other discovery/export commands do not send. Scheduling is managed separately
+by the owning Project, not installed by this repository.
 
 ## Run locally
 
@@ -201,6 +203,7 @@ correlated by its API rather than guessed from the URL.
 
 SQLite keeps company/job ID, canonical official URL and URL history, first
 discovery, last check/verification, eligibility evidence/rejection, activity,
+verified notification timestamp,
 notification state, run history and per-company coverage. Company+job ID is the
 primary identity; tracking parameters are removed while identity parameters
 such as `gh_jid` are retained. Duplicate observations are merged, conflicting
@@ -240,10 +243,71 @@ table, work arrangements, concise technical descriptions and eligibility
 evidence. All source text and link attributes are escaped. The first baseline
 is labelled **newly discovered, not necessarily newly posted**.
 
-## Mail handoff contract - not enabled
+## Daily Outlook command
 
-No code sends mail or imports a provider SDK. The configured Copilot mail
-connector accepts the exported `mail_connector_arguments` object:
+On Windows with classic Outlook installed, signed in and able to send from the
+chosen account, configure these environment variables locally (not in Git):
+
+```powershell
+$env:JOB_TRACKER_SENDER = 'your-outlook-account@example.com'
+$env:JOB_TRACKER_RECIPIENT = 'your-recipient@example.com'
+python -m job_tracker daily
+```
+
+Alternatively put `{"sender":"...","recipient":"..."}` in
+`.tracker\delivery-config.json` (Git-ignored). Environment variables take
+precedence. Reuse the same state directory every day. For a full fresh discovery
+with **no send**:
+
+```powershell
+python -m job_tracker daily --dry-run --workers 8 --timeout 15 --max-pages 8
+```
+
+`daily` refreshes all monitored companies and selects only confirmed, verified,
+never-notified IDs. A role reopened under a different ID is new; previously
+accepted IDs never repeat, and review roles never enter the message. An empty
+selection sends nothing. The subject uses the India date:
+`New SDE2 Job Openings in India – [DD Mon YYYY] – [N] Jobs`.
+HTML includes ranked highlights, all rows, metadata/technical descriptions and a
+list of incomplete/failed portals. A UTF-8 CSV contains the same jobs. CSV
+formula prefixes are escaped. No mail MCP attachment encoding is used.
+
+The transport invokes **Windows PowerShell (`powershell.exe`) and Outlook COM**,
+using the exact configured sender. The PowerShell source is ASCII, so Windows
+PowerShell 5.1 does not require a BOM to parse non-ASCII literals; actual
+subject/body values are read as UTF-8 data. Outlook account/security prompts must
+be handled by the user; nothing suppresses approvals. Keep the computer, app,
+Outlook profile and persistent state available to the daily session.
+
+Before calling Send, the digest membership is durably reserved. Only a matching
+Sent Items subject, recipient, per-digest marker and byte-identical CSV attachment
+SHA-256 allow `accepted` plus `notified_at` to be recorded. An exception, timeout
+or absent Sent Items copy is **unverified**, not a definite failure: the jobs
+stay reserved and unnotified, and the next non-dry run checks Sent Items without
+sending again. If still unverifiable, delivery stops with an explicit error
+instead of blindly duplicating a potentially accepted email. Resolve only after
+checking the mailbox/Outbox: definite rejection may use the manual
+`not-accepted` outcome below. Source failures are still recorded for the next run.
+
+Delivery request/HTML/CSV files remain under `.tracker\deliveries\<digest-id>`.
+Keep these with the database for interrupted-send reconciliation. All local
+configuration, receipts and delivery state are private, Git-ignored data.
+`--dry-run` performs discovery and export only; it never invokes Outlook, claims
+a digest or marks jobs notified. A definite pre-submission failure (for example
+an unavailable configured account) is recorded as rejected and can retry after
+the next full source refresh; anything after the Send call starts is ambiguous
+until verified. Like `run`, `daily` returns `2` for partial
+coverage even if its mail outcome succeeded; inspect the stdout `delivery`
+field before treating exit code `2` as a send failure.
+
+The test baseline emailed on **2026-11-30** has been reconciled against Sent
+Items and the byte-identical 322-row attachment: those IDs are accepted and will
+not repeat. The 24 review roles were not marked emailed. This is a local state
+fact, not a fresh database default; back up the state before moving the worktree.
+
+## Optional manual mail handoff
+
+The exported `mail_connector_arguments` object contains:
 `subject`, `body` (HTML string), `contentType: "HTML"`, and, only when locally
 configured, `to`. This matches its `CreateDraftMessage`/
 `SendEmailWithAttachments` schemas. An export is a preview, **not a send request**.
@@ -274,18 +338,19 @@ An approved mail runner must follow this protocol:
    automatically resent.
 
 Delivery state is separate from discovery; the tracker never treats an unsent
-pending digest as sent. This implementation performed **no mail operations**.
+pending digest as sent. Prefer `daily` for the configured Outlook workflow;
+manual handoff is an alternative, not a second sender to run in parallel.
 
-## Remaining activation decisions
+## Scheduling and remaining coverage
 
 The requested future cadence is **09:00 Asia/Kolkata daily**. No OS task, cron
-service, GitHub Actions workflow, cloud resource or native schedule was created.
-The owning Project must obtain the hosting decision and provision an approved
-native schedule afterward. A Project-local schedule needs the computer/app
+service, GitHub Actions workflow or cloud resource is created by this command.
+The owning Project manages the approved native schedule. A Project-local schedule needs the computer/app
 running and access to the same persistent state directory. The currently
 available cloud automation catalog lacks email capability, so cloud scheduling
 alone cannot satisfy delivery.
 
-Before activation: choose hosting and durable state location, finish/verify
-blocked source adapters, choose recipient, connect/approve mail delivery, and
-wire the claim/acceptance-reconciliation contract to that native schedule.
+The scheduled session should invoke `python -m job_tracker daily` from this
+worktree with the same local configuration and state, not send a separate email
+itself. Blocked/incomplete portals still need adapter improvements; their
+coverage note must not be interpreted as no jobs.

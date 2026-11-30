@@ -78,15 +78,17 @@ def execute_run(store, args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Official-source India SDE2 tracker; never sends email.")
+    parser = argparse.ArgumentParser(description="Official-source India software job tracker.")
     parser.add_argument("--state-dir", default=".tracker", help="Persistent local state directory")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "claim"):
+    for name in ("run", "claim", "daily"):
         command = commands.add_parser(name)
         command.add_argument("--workers", type=int, default=6)
         command.add_argument("--timeout", type=int, default=20)
         command.add_argument("--max-pages", type=int, default=100,
                              help="Generic portal safety bound; reaching it is incomplete coverage")
+        if name == "daily":
+            command.add_argument("--dry-run", action="store_true", help="Refresh all sources but never send")
     commands.add_parser("status")
     commands.add_parser("export", help="Export pending digest, never send it")
     resolve = commands.add_parser("resolve", help="Record actual connector outcome, never send")
@@ -94,7 +96,7 @@ def main(argv=None):
     resolve.add_argument("--outcome", choices=("accepted", "not-accepted", "uncertain"), required=True)
     resolve.add_argument("--receipt", help="Actual provider receipt/reference; required for accepted")
     args = parser.parse_args(argv)
-    if args.command in ("run", "claim") and not (
+    if args.command in ("run", "claim", "daily") and not (
             1 <= args.workers <= 12 and args.timeout > 0 and args.max_pages > 0):
         parser.error("workers must be 1-12; timeout and max-pages must be positive")
     store = None
@@ -102,6 +104,18 @@ def main(argv=None):
         with run_lock(args.state_dir):
             store = Store(args.state_dir)
             store.recover()
+            if args.command == "daily":
+                from .delivery import configuration, deliver, reconcile
+                config = configuration(store.directory)
+                result = execute_run(store, args)
+                if not args.dry_run:
+                    reconcile(store)
+                result.update(deliver(store, config, dry_run=args.dry_run))
+                export_pending(store)
+                atomic_write(store.directory / "latest-coverage.json",
+                             json.dumps(store.status(), indent=2, ensure_ascii=False))
+                print(json.dumps(result, indent=2))
+                return 2 if result["failed"] or result["incomplete"] else 0
             if args.command == "run":
                 result = execute_run(store, args)
                 print(json.dumps(result, indent=2))

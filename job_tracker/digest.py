@@ -50,7 +50,8 @@ def render(jobs, date=None):
     pieces.append("</tr></thead><tbody>")
     for job in jobs:
         pieces.append("<tr>")
-        for value in (job.company, job.title, job.location, job.experience or "Unavailable",
+        location = job.location + (" (" + job.arrangement + ")" if job.arrangement else "")
+        for value in (job.company, job.title, location, job.experience or "Unavailable",
                       job.posted or "Unavailable", job.job_id):
             pieces.append("<td>{}</td>".format(esc(value)))
         pieces.append('<td><a href="{}">Apply</a></td></tr>'.format(esc(canonical(job.url))))

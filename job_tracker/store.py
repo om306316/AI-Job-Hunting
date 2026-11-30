@@ -92,6 +92,8 @@ class Store:
                                  ("scope", "TEXT NOT NULL DEFAULT 'full_inventory'")):
             if name not in columns:
                 self.db.execute("ALTER TABLE coverage ADD COLUMN " + name + " " + definition)
+        if "notified_at" not in {row["name"] for row in self.db.execute("PRAGMA table_info(jobs)")}:
+            self.db.execute("ALTER TABLE jobs ADD COLUMN notified_at TEXT")
         self.db.commit()
 
     def close(self):
@@ -225,6 +227,11 @@ class Store:
             UPDATE jobs SET notification_status=? WHERE (company,job_id) IN
                 (SELECT company,job_id FROM outbox_jobs WHERE digest_id=?)
         """, (notification, identifier))
+        if state == "accepted":
+            self.db.execute("""UPDATE jobs SET notified_at=COALESCE(notified_at,?)
+                            WHERE (company,job_id) IN
+                            (SELECT company,job_id FROM outbox_jobs WHERE digest_id=?)""",
+                            (now(), identifier))
 
     def pending(self):
         row = self.db.execute("SELECT * FROM outbox WHERE status='pending' ORDER BY created DESC LIMIT 1").fetchone()
@@ -259,7 +266,8 @@ class Store:
             state = "failed" if outcome == "not-accepted" else outcome
             self._set_state(identifier, state, receipt=receipt,
                             error="Definite rejection; retry only after next verified run"
-                            if state == "failed" else None)
+                            if state == "failed" else
+                            "Delivery unverified; reconcile before retry" if state == "uncertain" else None)
 
     def status(self):
         latest = self.db.execute("SELECT * FROM runs ORDER BY started DESC LIMIT 1").fetchone()
