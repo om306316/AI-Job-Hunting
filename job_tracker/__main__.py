@@ -102,7 +102,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Official-source India software job tracker.")
     parser.add_argument("--state-dir", default=".tracker", help="Persistent local state directory")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "claim", "daily", "worker"):
+    for name in ("run", "claim", "daily", "worker", "refresh-sync"):
         command = commands.add_parser(name)
         command.add_argument("--workers", type=int, default=6)
         command.add_argument("--timeout", type=int, default=20)
@@ -122,7 +122,7 @@ def main(argv=None):
     resolve.add_argument("--outcome", choices=("accepted", "not-accepted", "uncertain"), required=True)
     resolve.add_argument("--receipt", help="Actual provider receipt/reference; required for accepted")
     args = parser.parse_args(argv)
-    if args.command in ("run", "claim", "daily", "worker") and not (
+    if args.command in ("run", "claim", "daily", "worker", "refresh-sync") and not (
             1 <= args.workers <= 12 and args.timeout > 0 and args.max_pages > 0):
         parser.error("workers must be 1-12; timeout and max-pages must be positive")
     if args.command == "worker" and args.poll_seconds < 30:
@@ -156,6 +156,15 @@ def main(argv=None):
         with run_lock(args.state_dir):
             store = Store(args.state_dir)
             store.recover()
+            if args.command == "refresh-sync":
+                from .site_sync import sync
+                result = execute_run(store, args)
+                result["site"] = sync(store)
+                result["idempotency_check"] = sync(store)
+                if result["idempotency_check"]["writes"] != 0:
+                    raise StateError("Identical cloud snapshot unexpectedly changed site documents")
+                print(json.dumps(result, indent=2))
+                return 2 if result["failed"] or result["incomplete"] else 0
             if args.command == "daily":
                 from .delivery import configuration
                 try:

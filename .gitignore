@@ -13,3 +13,5 @@ site/*debug.log
 site/.firebase/
 site/public/config.json
 site/tsconfig.tsbuildinfo
+.cloud-state/
+gha-creds-*.json

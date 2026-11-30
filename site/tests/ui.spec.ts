@@ -26,6 +26,11 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
     today:day, jobs:{new:fixture(false,"strong","new"),old:fixture(true,"strong","old"),aligned:fixture(true,"aligned","aligned")},
     meta:{lastRefreshed:new Date().toISOString(),complete:22,companies:44,limitations:["Test fixture"]},
   };
+  // The new-today scenario must not expire with a previously exported test fixture.
+  for (const job of Object.values(seed.jobs) as {foundOn:string}[]) {
+    if (job.foundOn === seed.today) job.foundOn = day;
+  }
+  seed.today = day;
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
   await put("privateConfig","owner",{email:"owner@example.com"});
   for (const [id, job] of Object.entries(seed.jobs)) await put("trackerJobs",id,job as Record<string,unknown>);
@@ -86,6 +91,9 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await put("trackerMeta","status",{...seed.meta,refreshState:"failed",lastRequest:request.fields.requestedAt.timestampValue});
   await expect(page.getByText("Refresh failed. Restart the tracker on your PC and try again.")).toBeVisible();
   await expect(page.getByRole("button",{name:/Refresh openings/})).toBeEnabled();
+  await put("trackerMeta","status",{...seed.meta,refreshMode:"cloud"});
+  await expect(page.getByRole("link",{name:/Run refresh on GitHub/})).toHaveAttribute("href","https://github.com/om306316/AI-Job-Hunting/actions/workflows/refresh.yml");
+  await expect(page.getByText("Waiting for the tracker on your PC")).toHaveCount(0);
   await page.getByRole("button",{name:"Sign out"}).click();
   await expect(page.getByRole("button",{name:/Continue with Google/})).toBeVisible();
   await page.screenshot({path:path.join(screenshots,"sign-in-mobile.png"), animations:"disabled"});

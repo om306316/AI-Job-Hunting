@@ -367,6 +367,53 @@ coverage note must not be interpreted as no jobs.
 
 ## Opening Room website (Firebase Spark)
 
+### Private cloud refresh (no PC or AI credits)
+
+`.github/workflows/refresh.yml` runs plain Python on GitHub-hosted Linux daily
+around **09:00 Asia/Kolkata** (`30 3 * * *` UTC), with manual `workflow_dispatch`.
+GitHub schedules are best-effort and can be delayed; they are not an exact-time
+SLA. Only the default `main` branch runs the schedule. The repository and its
+`tracker-state` history branch must remain private.
+
+The workflow uses keyless Google Workload Identity Federation, restricted to
+this repository's numeric ID, owner ID, `main` ref and exact refresh workflow.
+Its dedicated service account has only Cloud Datastore User. There is no JSON
+key, paid Firebase service or LLM at runtime. The private repository variable
+`JOB_TRACKER_OWNER_EMAIL` supplies the intended owner without committing local
+delivery configuration.
+
+Each run restores `tracker.sqlite3.gz` from the durable `tracker-state` branch,
+runs `python -m job_tracker refresh-sync --workers 8 --timeout 15 --max-pages 8`,
+then commits the updated state back without force-pushing. State is not an
+evictable Actions cache or expiring artifact. Discovery timestamps, baseline
+membership and notified IDs survive; email payloads, receipts and errors are
+removed from the cloud copy, and local credential/config files are never copied.
+The original PC database is not sanitized or replaced. Git history grows over
+time and should be monitored.
+
+`refresh-sync` never loads a mail transport. Partial/failed coverage is reported
+as a workflow warning, not a claim of complete coverage; previous verified jobs
+are retained under the existing complete-enumeration closure rules. An actual
+sync/state failure fails the workflow. State is persisted after a sync failure
+when restoration succeeded; a hard runner timeout retains the previous state.
+The job has single-run concurrency and a 25-minute timeout. A second identical
+sync in every run must produce zero writes. Job check timestamps stay in SQLite;
+the site uses run metadata so unchanged job documents are not rewritten daily.
+
+The site's cloud Refresh control opens the private GitHub Actions page.
+Sign in to GitHub and choose **Run workflow**; the site cannot anonymously
+dispatch Actions or wake a PC. No GitHub token is embedded in the site.
+The old PC email automation is deliberately left unchanged until explicitly
+disabled by its owner. Running both collectors can duplicate work and make the
+PC's history diverge from the cloud history.
+
+GitHub Free private-repository Actions has a shared monthly included-minute
+budget. A 25-minute daily cap is at most 775 minutes for 31 scheduled runs,
+excluding retries/manual runs and other workflows; check current account usage.
+Keep paid Actions usage disabled and never attach a payment method for this
+tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
+may differ from the PC and is recorded per company in each Actions summary.
+
 Hosting: https://opening-room-om306316.web.app/ (dedicated project
 `opening-room-om306316`, standard free-tier Firestore in `asia-south1`).
 The deployed sign-in shell and owner-only rules are live. Google sign-in must

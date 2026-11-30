@@ -160,7 +160,7 @@ def snapshot(store):
             "fit": job.fit, "fitReasons": job.fit_reasons, "fitScore": job.fit_score,
             "skills": job.matched_skills, "firstDiscovered": row["first_discovered"],
             "foundOn": found, "baseline": (job.company, job.job_id) in baseline_ids,
-            "closed": False, "lastChecked": row["last_checked"],
+            "closed": False,
         }
     return documents, closed_ids, latest
 
@@ -194,7 +194,14 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
                         for c in coverage if c["status"] != "complete"],
         "refreshState": "idle",
     }
+    job_writes = writes
     previous = remote.get("trackerMeta", "status") or {}
+    mode = os.getenv("JOB_TRACKER_REFRESH_MODE") or previous.get("refreshMode")
+    if mode == "cloud":
+        metadata["refreshMode"] = "cloud"
+        metadata["manualRefreshUrl"] = "https://github.com/om306316/AI-Job-Hunting/actions/workflows/refresh.yml"
+        request = remote.get("refreshRequests", "current") or {}
+        request_token = request.get("requestedAt") or request_token
     if request_token or previous.get("lastRequest"):
         metadata["lastRequest"] = request_token or previous["lastRequest"]
     if previous != metadata:
@@ -207,4 +214,5 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
             if not dry_run:
                 remote.put("privateConfig", "owner", owner)
             writes += 1
-    return {"status": "dry_run" if dry_run else "synced", "jobs": len(documents), "writes": writes}
+    return {"status": "dry_run" if dry_run else "synced", "jobs": len(documents),
+            "writes": writes, "job_writes": job_writes}

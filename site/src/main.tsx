@@ -12,7 +12,7 @@ type Job = {
   fitScore: number; skills: string[]; foundOn: string; baseline: boolean; closed: boolean;
 };
 type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null };
-type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string };
+type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string; refreshMode?: string; manualRefreshUrl?: string };
 const emptyApplication = (): Application => ({ applied: false, appliedAt: null, rejectionReceived: false, rejectedAt: null });
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 function formatTime(value?: string | Timestamp | null) {
@@ -195,8 +195,10 @@ function App() {
       <section className="hero"><div><span className="eyebrow"><span className="dot"/> THE SEARCH, A LITTLE MORE INTENTIONAL</span>
         <h1>Your next move<br/><span>starts here.</span></h1><p>Less searching. More possibilities that feel like you.</p></div>
         <div className="hero-aside"><span className="today-label">{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date())}</span>
-          <button className="primary" onClick={refresh} disabled={!workspaceReady || !!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>
-          <span className="sync-state" role="status">{workspaceError ? "Workspace access unavailable" : loading ? "Connecting to your private workspace…" : !workspaceReady ? "Workspace setup needs the first tracker sync" : meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : "Last refreshed " + formatTime(meta.lastRefreshed)}</span></div>
+          {workspaceReady && meta.refreshMode === "cloud"
+            ? <a className="primary" href="https://github.com/om306316/AI-Job-Hunting/actions/workflows/refresh.yml" target="_blank" rel="noopener noreferrer">Run refresh on GitHub ↗</a>
+            : <button className="primary" onClick={refresh} disabled={!workspaceReady || !!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>}
+          <span className="sync-state" role="status">{workspaceError ? "Workspace access unavailable" : loading ? "Connecting to your private workspace…" : !workspaceReady ? "Workspace setup needs the first tracker sync" : meta.refreshMode === "cloud" ? "Daily around 9:00 AM IST · manual runs need GitHub sign-in" : meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : "Last refreshed " + formatTime(meta.lastRefreshed)}</span></div>
       </section>
       {workspaceError ? <section className="error" role="alert">{workspaceError}<button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></section>
         : loading ? <div className="skeletons" aria-label="Loading openings">{[1,2,3].map(n => <div key={n}/>)}</div>

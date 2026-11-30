@@ -1,0 +1,77 @@
+name: Refresh private job tracker
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+concurrency:
+  group: private-job-tracker
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      JOB_TRACKER_FIREBASE_PROJECT: opening-room-om306316
+      JOB_TRACKER_OWNER_EMAIL: ${{ vars.JOB_TRACKER_OWNER_EMAIL }}
+      JOB_TRACKER_REFRESH_MODE: cloud
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: tracker-state
+          path: .cloud-state
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12.12"
+      - run: python -m pip install --disable-pip-version-check -r requirements-site.txt
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: opening-room-om306316
+          workload_identity_provider: projects/975657918284/locations/global/workloadIdentityPools/github-actions/providers/tracker
+          service_account: tracker-actions@opening-room-om306316.iam.gserviceaccount.com
+      - name: Restore durable history
+        id: restore
+        run: python -m job_tracker.cloud restore --input .cloud-state/tracker.sqlite3.gz --state-dir .tracker
+      - name: Refresh all companies and sync site only
+        id: refresh
+        shell: bash
+        run: |
+          set +e
+          python -m job_tracker refresh-sync --workers 8 --timeout 15 --max-pages 8 > .tracker/cloud-result.json
+          result=$?
+          cat .tracker/cloud-result.json
+          if [ "$result" = 2 ]; then
+            echo "::warning::Some portals are incomplete or failed; previous verified jobs are retained."
+          elif [ "$result" != 0 ]; then
+            exit "$result"
+          fi
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          result=json.loads(Path(".tracker/cloud-result.json").read_text())
+          coverage=json.loads(Path(".tracker/latest-coverage.json").read_text())["coverage"]
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as out:
+              out.write("# Site-only refresh\n\n```json\n"+json.dumps(result,indent=2)+"\n```\n\n")
+              out.write("| Company | Coverage | Confirmed |\n|---|---|---|\n")
+              for c in coverage:
+                  out.write(f"| {c['company']} | {c['status']} | {c['eligible']} |\n")
+          PY
+      - name: Persist private history even after sync failure
+        if: always() && steps.restore.outcome == 'success'
+        shell: bash
+        run: |
+          python -m job_tracker.cloud export --state-dir .tracker --output .cloud-state/tracker.sqlite3.gz
+          cd .cloud-state
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- tracker.sqlite3.gz
+          if ! git diff --cached --quiet; then
+            git commit -m "Persist tracker history for run $GITHUB_RUN_ID" -m "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
+            git push origin HEAD:tracker-state
+          fi

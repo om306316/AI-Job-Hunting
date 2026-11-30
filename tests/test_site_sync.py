@@ -46,6 +46,18 @@ class SyncTests(unittest.TestCase):
         docs = self.remote.data["trackerJobs"]
         self.assertTrue(docs[document_id("Example", "baseline")]["baseline"])
         self.assertFalse(docs[document_id("Example", "new")]["baseline"])
+    def test_rechecking_unchanged_jobs_only_updates_run_metadata(self):
+        self.save(["one"]); sync(self.store, self.remote)
+        self.save(["one"])
+        result = sync(self.store, self.remote)
+        self.assertEqual(result["job_writes"], 0)
+        self.assertEqual(result["writes"], 1)
+    def test_cloud_refresh_entry_never_calls_email(self):
+        with patch("job_tracker.__main__.execute_run", return_value={"failed":0,"incomplete":0}), \
+             patch("job_tracker.site_sync.sync", side_effect=[{"writes":1},{"writes":0}]), \
+             patch("job_tracker.delivery.deliver") as mail:
+            self.assertEqual(main(["--state-dir",self.temp.name,"refresh-sync"]),0)
+            mail.assert_not_called()
     def test_only_complete_absence_closes_and_keeps_document(self):
         self.save(["one"]); sync(self.store, self.remote)
         for status in ("incomplete", "failed"):
