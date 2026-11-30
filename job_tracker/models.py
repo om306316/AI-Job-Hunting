@@ -2,7 +2,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from html import unescape
 from html.parser import HTMLParser
-from typing import List, Optional
+from typing import List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 
@@ -66,6 +66,8 @@ class Job:
     verified: bool = False
     evidence: List[str] = field(default_factory=list)
     rejection: Optional[str] = None
+    source_kind: Optional[str] = None
+    verification_url: Optional[str] = None
 
     def data(self):
         return asdict(self)
@@ -77,6 +79,7 @@ class Company:
     career_url: str
     kind: str = "portal"
     board: Optional[str] = None
+    trusted_hosts: Tuple[str, ...] = ()
 
 
 @dataclass
@@ -88,3 +91,4 @@ class Coverage:
     eligible: int = 0
     errors: List[str] = field(default_factory=list)
     jobs: List[Job] = field(default_factory=list)
+    failure_kind: Optional[str] = None

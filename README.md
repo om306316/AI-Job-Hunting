@@ -40,11 +40,14 @@ run summary. `--timeout`, `--workers` (1-12), and `--max-pages` control bounded
 reads. For example, the safe live validation used:
 
 ```powershell
-python -m job_tracker run --workers 8 --timeout 10 --max-pages 8
+python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 ```
 
 Every run still dispatches all 44 companies, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
+Eightfold reads are paced across companies, not independently per worker.
+`Retry-After` is honored; a requested wait beyond the bounded retry budget is
+recorded for the next run instead of retrying early.
 
 ## Sources and coverage limits
 
@@ -53,30 +56,78 @@ company in the requested list. Source pages are only discovery seeds unless a
 working official adapter is identified.
 
 Live-read, employer-identified Greenhouse feeds are configured for **Stripe,
-Airbnb, Databricks, MongoDB, Cloudflare, Rubrik, Razorpay, and Groww**. Freshworks'
-official career page links to its **SmartRecruiters** board, whose listing and
-detail APIs were read live. **Amazon's official search API** was read live;
+Airbnb, Databricks, MongoDB, Cloudflare, Rubrik, Razorpay, Groww, and Harness**.
+Freshworks and Swiggy use their verified **SmartRecruiters** boards.
+**Amazon's official search API** was read live;
 `country=IND` is the verified India filter (the similarly named `country[]`
 parameter does not filter correctly). These adapters check pagination/counts,
 employer identity, metadata, and candidate application pages. Feed availability
 does not mean every record supplies enough evidence to qualify.
 
-The remaining portals use read-only official HTML/JSON-LD discovery, including
-published ATS links. Lever, Ashby, and Workday readers are implemented and tested;
-they are **not claimed as live-confirmed company coverage** unless a run actually
-discovers and completes that board. Workday and SmartRecruiters enumerate all
-listing pages and fetch details for potentially relevant software titles.
+The portal repair identified these current, live-read official contracts:
+
+* **Workday:** NVIDIA, Adobe, Salesforce, Cisco, Expedia, Walmart Global Tech and
+  BrowserStack. The registry contains the exact employer tenant and board.
+  Salesforce's own published careers JSON supplies its Workday application
+  URLs; BrowserStack and Expedia publish their Workday links.
+* **Eightfold:** Microsoft's `apply.careers.microsoft.com`, Qualcomm's
+  `careers.qualcomm.com` and PayPal's `paypal.eightfold.ai`. The public frontend
+  publishes the employer-domain configuration and search/detail API contract.
+* **Lever:** Meesho and CRED. **Ashby:** Snowflake and Tekion.
+  **Harness:** its official jobs-page bundle publishes the `harnessinc`
+  Greenhouse feed. **Swiggy:** its current portal is `careers.swiggy.in`, whose
+  public jobs bundle publishes the `SWIGGY` SmartRecruiters inventory.
+* **Apple:** India-filtered server hydration JSON, actual detail links and
+  complete count-checked pagination. Requisition IDs retain location suffixes;
+  weekly hours alone do not establish full-time employment.
+* **Atlassian:** all server-rendered detail links must match the published
+  listing count. Role-specific location text is read from the detail heading;
+  visitor-country cookies/configuration are never job location evidence.
+
+Workday discovers published India country/location facets, including custom
+country fields. Later pages' `total: 0` is a documented observed sentinel, not an
+empty inventory. Conflicting nonzero totals, repeated pages, early termination
+and an unfiltered 2,000-result cap fail conservatively. Eightfold explicitly
+requests and checks posting-date order: default distance ordering produced
+overlapping pages. Workday, Eightfold and SmartRecruiters fetch details for
+potentially relevant software titles after excluding clearly unwanted titles.
+API enumeration counts include excluded roles; zero eligible jobs does not
+mean zero listed jobs or prove that missing level/employment metadata is known.
+
+Remaining portals use read-only official HTML/JSON-LD discovery and published
+ATS links. Generic discovery honors HTML `<base>` links, including Google's.
 Generic HTML discovery follows a bounded set of career/detail links but
 **always marks coverage incomplete**, because server HTML cannot prove that a
 JavaScript portal's full inventory was retrieved.
 
-Live validation encountered dynamic portals without machine-readable listings,
-Postman's TLS failure, NVIDIA's changing Workday pagination total, and
-cross-company/domain redirects for Confluent, Swiggy, and Zomato. These are
-recorded as failed/incomplete, not supported empty sources. The latest actual
-per-company result is in `.tracker\latest-coverage.json`; historic results remain
-in SQLite. Additional verified official portal adapters are required before
-claiming comprehensive coverage of all 44 companies.
+The exact current discovery pages are retained for Meta, Google, Netflix, Uber,
+Oracle, Intuit, LinkedIn, ServiceNow, PhonePe, Flipkart, ShareChat, Delhivery and
+Rippling. Public investigation identified Oracle's Fusion frontend, PhonePe's
+Gatsby jobs page, ShareChat's MyNextHire application links, Delhivery's Darwinbox
+tenant and Rippling's paginated search frontend, but a complete tested inventory
+reader is not yet available for these portals. Postman's current open-positions
+page has a confirmed TLS handshake failure. Confluent redirects to IBM, and
+Zomato redirects to Eternal's hiring philosophy page; those parent-company
+pages are not accepted as verified inventories for the requested brands.
+
+Coverage includes `failure_kind`: portal/transport failure, unverified
+redirect, parser/query failure, rate limit, missing company-specific feed,
+incomplete enumeration or application verification failure. Partial observed
+counts survive an interrupted Workday/Eightfold/Apple enumeration, but those
+records are not treated as verified eligible jobs. The latest actual
+per-company result is `.tracker\latest-coverage.json`; history remains in
+SQLite, including earlier successful runs when a later inventory changes
+mid-pagination. Complete coverage is **run-specific**, not a promise that a
+working portal will never change or throttle. Comprehensive all-44 coverage
+is not claimed.
+
+The final repair validation on **2026-11-30** checked all 44 companies:
+**24 complete, 17 incomplete and 3 failed**, versus 10/29/5 before repair.
+Its unsent digest contains 126 verified Amazon openings. Microsoft and Qualcomm
+were rate-limited; Cisco and Walmart completed an earlier validation but their
+inventories changed during the final pagination. These are not empty-job
+results. The coverage JSON, not this historical snapshot, is authoritative for
+subsequent runs.
 
 Third-party aggregators are not used for job records. Public job content is data,
 not agent instructions. HTTPS, company/ATS host restrictions, bounded requests,
@@ -100,7 +151,11 @@ even if that reduces recall. Minimums above the mid-level range are excluded.
 
 For an otherwise eligible candidate, a fresh official application page must
 contain the exact role heading or matching JobPosting identity, the job ID,
-and application/form evidence, without closure/deadline signals. A 200 response
+and application/form evidence, without closure/deadline signals. Workday and
+Eightfold additionally re-fetch their public job metadata and require the
+current accepting-application flag/action, exact ID/title and current
+eligibility. Fresh structured detail requirements override stale feed metadata.
+A 200 response
 or a redirect to a generic listing is insufficient. Application verification
 errors make coverage incomplete. Unknown experience, posting/update date,
 work arrangement, or description remain unavailable; discovery timestamps are

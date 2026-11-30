@@ -63,7 +63,7 @@ class Store:
             CREATE TABLE IF NOT EXISTS coverage (
                 run_id TEXT REFERENCES runs(id), company TEXT, status TEXT NOT NULL,
                 source TEXT NOT NULL, seen INTEGER NOT NULL, eligible INTEGER NOT NULL,
-                errors TEXT NOT NULL, PRIMARY KEY(run_id, company));
+                errors TEXT NOT NULL, failure_kind TEXT, PRIMARY KEY(run_id, company));
             CREATE TABLE IF NOT EXISTS jobs (
                 company TEXT, job_id TEXT, url TEXT NOT NULL, data TEXT NOT NULL,
                 first_discovered TEXT NOT NULL, last_checked TEXT NOT NULL,
@@ -83,6 +83,9 @@ class Store:
                 PRIMARY KEY(digest_id,company,job_id),
                 FOREIGN KEY(company,job_id) REFERENCES jobs(company,job_id));
         """)
+        if "failure_kind" not in {row["name"] for row in self.db.execute("PRAGMA table_info(coverage)")}:
+            self.db.execute("ALTER TABLE coverage ADD COLUMN failure_kind TEXT")
+            self.db.commit()
 
     def close(self):
         self.db.close()
@@ -106,9 +109,11 @@ class Store:
         current = []
         with self.db:
             for coverage in coverages:
-                self.db.execute("INSERT INTO coverage VALUES (?,?,?,?,?,?,?)",
+                self.db.execute("""INSERT INTO coverage
+                                (run_id,company,status,source,seen,eligible,errors,failure_kind)
+                                VALUES (?,?,?,?,?,?,?,?)""",
                                 (identifier, coverage.company, coverage.status, coverage.source,
-                                 coverage.seen, coverage.eligible, json.dumps(coverage.errors)))
+                                 coverage.seen, coverage.eligible, json.dumps(coverage.errors), coverage.failure_kind))
                 seen = set()
                 for job in coverage.jobs:
                     seen.add(job.job_id)
@@ -157,7 +162,8 @@ class Store:
                 payload["run_id"] = identifier
                 payload["coverage"] = [
                     {"company": c.company, "status": c.status, "seen": c.seen,
-                     "eligible": c.eligible, "errors": c.errors} for c in coverages]
+                     "eligible": c.eligible, "errors": c.errors,
+                     "failure_kind": c.failure_kind} for c in coverages]
                 self.db.execute("INSERT INTO outbox VALUES (?,?, 'pending',?,NULL,NULL)",
                                 (digest_id, timestamp, json.dumps(payload, ensure_ascii=False)))
                 for job in available:

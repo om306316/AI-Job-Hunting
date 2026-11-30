@@ -4,10 +4,11 @@ import re
 import threading
 import time
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html import unescape
 from html.parser import HTMLParser
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .eligibility import EXCLUDED, SOFTWARE, evaluate
@@ -15,7 +16,9 @@ from .models import Company, Coverage, Job, canonical, text
 
 
 class SourceError(RuntimeError):
-    pass
+    def __init__(self, message, kind="parser_or_query_error"):
+        super().__init__(message)
+        self.kind = kind
 
 
 ATS_HOSTS = {
@@ -29,7 +32,7 @@ ATS_HOSTS = {
 def employer_host(host, seed):
     host, seed = host.lower(), seed.lower()
     # Keep tenant scope on shared Workday domains.
-    if seed.endswith(".myworkdayjobs.com"):
+    if seed.endswith((".myworkdayjobs.com", ".eightfold.ai", ".darwinbox.in", ".mynexthire.com")):
         return host == seed
     # The built-in registry uses known company-owned two-label domains.
     seed = ".".join(seed.split(".")[-2:])
@@ -46,6 +49,9 @@ class RestrictedRedirect(HTTPRedirectHandler):
 
 
 class Http:
+    eightfold_lock = threading.Lock()
+    eightfold_last_request = 0.0
+
     def __init__(self, company: Company, timeout=20, retries=2):
         self.company = company
         self.timeout = timeout
@@ -59,16 +65,23 @@ class Http:
         seed = urlsplit(self.company.career_url).hostname
         if parts.port not in (None, 443):
             raise SourceError("Unexpected URL port")
-        if not employer_host(parts.hostname, seed) and parts.hostname not in ATS_HOSTS:
-            raise SourceError("Off-domain official-source redirect/link: " + parts.hostname)
+        if (not employer_host(parts.hostname, seed) and parts.hostname not in ATS_HOSTS
+                and parts.hostname not in self.company.trusted_hosts):
+            raise SourceError("Off-domain official-source redirect/link: " + parts.hostname,
+                              "unverified_portal_redirect")
 
     def get(self, url, payload=None):
         self.allowed(url)
         body = json.dumps(payload).encode() if payload is not None else None
         for attempt in range(self.retries + 1):
-            with self.lock:
-                time.sleep(max(0, .15 - (time.monotonic() - self.last_request)))
-                self.last_request = time.monotonic()
+            eightfold_source = self.company.kind == "eightfold"
+            with Http.eightfold_lock if eightfold_source else self.lock:
+                last = Http.eightfold_last_request if eightfold_source else self.last_request
+                time.sleep(max(0, (2.0 if eightfold_source else .15) - (time.monotonic() - last)))
+                if eightfold_source:
+                    Http.eightfold_last_request = time.monotonic()
+                else:
+                    self.last_request = time.monotonic()
             req = Request(url, data=body, headers={
                 "User-Agent": "IndiaJobTracker/1.0 (public careers read-only)",
                 "Accept": "application/json,text/html",
@@ -82,12 +95,25 @@ class Http:
                     return response.url, raw.decode("utf-8", "replace")
             except HTTPError as exc:
                 if exc.code not in (429, 500, 502, 503, 504) or attempt == self.retries:
-                    raise SourceError("HTTP {}: {}".format(exc.code, url)) from exc
+                    raise SourceError("HTTP {}: {}".format(exc.code, url),
+                                      "source_rate_limited" if exc.code == 429 else "portal_unavailable") from exc
                 delay = exc.headers.get("Retry-After", "")
-                time.sleep(min(30, int(delay)) if delay.isdigit() else 2 ** attempt)
+                seconds = 15 * (attempt + 1) if exc.code == 429 else 2 ** attempt
+                if delay.isdigit():
+                    seconds = int(delay)
+                elif delay:
+                    try:
+                        until = parsedate_to_datetime(delay)
+                        seconds = max(0, (until - datetime.now(timezone.utc)).total_seconds())
+                    except (TypeError, ValueError, OverflowError) as malformed:
+                        raise SourceError("Invalid Retry-After header: " + url) from malformed
+                if seconds > 60:
+                    raise SourceError("HTTP {} requires a longer Retry-After; retry next run: {}".format(
+                        exc.code, url), "source_rate_limited" if exc.code == 429 else "portal_unavailable") from exc
+                time.sleep(seconds)
             except (URLError, TimeoutError, OSError) as exc:
                 if attempt == self.retries:
-                    raise SourceError("{}: {}".format(url, exc)) from exc
+                    raise SourceError("{}: {}".format(url, exc), "portal_unavailable") from exc
                 time.sleep(2 ** attempt)
         raise SourceError("Request attempts exhausted")
 
@@ -110,10 +136,24 @@ class Page(HTMLParser):
         self.headings = []
         self.heading = None
         self.heading_parts = []
+        self.base = None
+        self.anchor_links = []
+        self.anchor = None
+        self.anchor_parts = []
+        self.json_scripts = []
+        self.heading_details = []
+        self.next_paragraph_heading = None
+        self.paragraph_heading = None
+        self.paragraph_parts = []
         self.feed(raw)
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "base" and attrs.get("href"):
+            self.base = attrs["href"]
+        if tag == "a" and attrs.get("href"):
+            self.anchor = attrs["href"]
+            self.anchor_parts = []
         if tag in ("a", "iframe") and (attrs.get("href") or attrs.get("src")):
             self.links.append(attrs.get("href") or attrs["src"])
         if tag == "form":
@@ -121,6 +161,10 @@ class Page(HTMLParser):
         if tag in ("h1", "h2"):
             self.heading = tag
             self.heading_parts = []
+        if tag == "p" and self.next_paragraph_heading:
+            self.paragraph_heading = self.next_paragraph_heading
+            self.paragraph_parts = []
+            self.next_paragraph_heading = None
         if tag == "script":
             self.script_type = attrs.get("type", "")
             self.script = []
@@ -130,17 +174,34 @@ class Page(HTMLParser):
             self.script.append(data)
         if self.heading:
             self.heading_parts.append(data)
+        if self.anchor:
+            self.anchor_parts.append(data)
+        if self.paragraph_heading:
+            self.paragraph_parts.append(data)
 
     def handle_endtag(self, tag):
+        if tag == "a" and self.anchor:
+            self.anchor_links.append((self.anchor, " ".join(" ".join(self.anchor_parts).split())))
+            self.anchor = None
         if tag == self.heading:
             self.headings.append(" ".join(" ".join(self.heading_parts).split()))
+            self.next_paragraph_heading = self.headings[-1] if tag == "h1" else None
             self.heading = None
+        if tag == "p" and self.paragraph_heading:
+            self.heading_details.append((self.paragraph_heading, " ".join(
+                " ".join(self.paragraph_parts).split())))
+            self.paragraph_heading = None
         if tag == "script" and self.script_type is not None:
             if self.script_type == "application/ld+json":
                 try:
                     self.scripts.append(json.loads("".join(self.script)))
                 except json.JSONDecodeError as exc:
                     raise SourceError("Malformed JobPosting JSON-LD") from exc
+            elif self.script_type == "application/json":
+                try:
+                    self.json_scripts.append(json.loads("".join(self.script)))
+                except json.JSONDecodeError as exc:
+                    raise SourceError("Malformed embedded public JSON") from exc
             self.script_type = None
 
 
@@ -205,6 +266,37 @@ def still_open(raw):
 
 
 def verify(job, http):
+    if job.verification_url:
+        data = http.json(job.verification_url)
+        if job.source_kind == "workday":
+            detail = data.get("jobPostingInfo", {})
+            accepting = detail.get("canApply") is True and detail.get("posted") is True
+            identifier, title = detail.get("jobReqId"), detail.get("title")
+            job.description = text(detail.get("jobDescription", ""))
+            job.employment = detail.get("timeType")
+            job.location = "; ".join([detail.get("location", "")] +
+                                     (detail.get("additionalLocations") or []))
+            country = detail.get("country")
+            job.country = country.get("descriptor") if isinstance(country, dict) else country
+        elif job.source_kind == "eightfold":
+            detail = data.get("data", {})
+            accepting = detail.get("positionUserActions", {}).get("applyAction", {}).get(
+                "status") in ("allowed", "log_in")
+            identifier, title = detail.get("displayJobId") or detail.get("atsJobId"), detail.get("name")
+            job.description = text(detail.get("jobDescription", ""))
+            job.location = "; ".join(detail.get("locations", []))
+            job.employment = detail.get("efcustomTextEmploymentType") or detail.get("efcustomTextTimeType")
+            if isinstance(job.employment, list):
+                job.employment = "; ".join(job.employment) or None
+            job.arrangement = detail.get("workLocationOption")
+        else:
+            raise SourceError("Unknown application verification contract")
+        if not accepting or str(identifier) != job.job_id or title != job.title:
+            return False
+        if not evaluate(job, require_verified=False):
+            return False
+        final, raw = http.get(job.url)
+        return canonical(final) == canonical(job.url) and still_open(raw)
     final, raw = http.get(job.url)
     http.allowed(final)
     if not still_open(raw):
@@ -223,12 +315,16 @@ def verify(job, http):
             detail = structured_job(http.company, posting, final)
             if detail.job_id == job.job_id:
                 title_present = detail.title == job.title
+                candidate = Job(**job.data())
                 if detail.location:
-                    candidate = Job(**job.data())
                     candidate.location, candidate.country = detail.location, detail.country
-                    if not evaluate(candidate, require_verified=False):
-                        return False
-                    job.location, job.country = detail.location, detail.country
+                for field in ("description", "employment", "posted", "updated", "arrangement"):
+                    if getattr(detail, field):
+                        setattr(candidate, field, getattr(detail, field))
+                if not evaluate(candidate, require_verified=False):
+                    return False
+                for field in ("location", "country", "description", "employment", "posted", "updated", "arrangement"):
+                    setattr(job, field, getattr(candidate, field))
                 deadline = posting.get("validThrough")
                 if deadline and expired(deadline):
                     return False
@@ -293,10 +389,14 @@ def lever(company, http, board):
                 raise SourceError("Lever repeated page")
             ids.add(row["id"])
             categories = row.get("categories", {})
-            description = row.get("descriptionPlain", "") + " " + " ".join(
-                text(item.get("content", "")) for item in row.get("lists", []))
+            if urlsplit(row["hostedUrl"]).path.strip("/").split("/")[0].lower() != board.lower():
+                raise SourceError("Lever tenant URL mismatch")
+            description = (row.get("descriptionPlain") or "") + " " + " ".join(
+                text(item.get("content", "")) for item in row.get("lists", [])) + " " + (
+                    row.get("additionalPlain") or "")
+            locations = categories.get("allLocations") or [categories.get("location", "")]
             jobs.append(Job(company.name, row["id"], row["text"], canonical(row["hostedUrl"]),
-                            categories.get("location", ""), text(description),
+                            "; ".join(locations), text(description),
                             employment=categories.get("commitment"),
                             arrangement=row.get("workplaceType")))
         if len(rows) < 100:
@@ -304,6 +404,7 @@ def lever(company, http, board):
         offset += len(rows)
         if offset > 20000:
             raise SourceError("Lever pagination safety limit reached")
+    http.enumerated = len(ids)
     return jobs, base
 
 
@@ -316,12 +417,22 @@ def ashby(company, http, board):
     for row in data["jobs"]:
         if row.get("isListed") is False:
             continue
-        identifier = urlsplit(row["jobUrl"]).path.rstrip("/").rsplit("/", 1)[-1]
+        if urlsplit(row["jobUrl"]).path.strip("/").split("/")[0].lower() != board.lower():
+            raise SourceError("Ashby tenant URL mismatch")
+        identifier = row.get("id") or urlsplit(row["jobUrl"]).path.rstrip("/").rsplit("/", 1)[-1]
         locations = [row.get("location", "")]
         locations.extend(loc.get("location", "") for loc in row.get("secondaryLocations", []))
+        countries = []
+        for address in [row.get("address", {})] + [
+                loc.get("address", {}) for loc in row.get("secondaryLocations", [])]:
+            country = address.get("postalAddress", {}).get("addressCountry")
+            if country:
+                countries.append(country)
+                locations.append(country)
         jobs.append(Job(company.name, identifier, row["title"], canonical(row["jobUrl"]),
                         "; ".join(locations), text(row.get("descriptionHtml", "")),
                         employment=row.get("employmentType"), posted=row.get("publishedAt"),
+                        country=countries[0] if len(set(countries)) == 1 else None,
                         arrangement=row.get("workplaceType")))
     return jobs, url
 
@@ -332,15 +443,46 @@ def workday(company, http, url):
     board = parts.path.strip("/").split("/")[-1]
     base = "https://" + parts.hostname + "/wday/cxs/" + tenant + "/" + board
     offset, total, summaries, seen = 0, None, [], set()
+    facets = {}
+    http.progress_source = base
+    http.partial_jobs = []
+    http.seen_count = 0
+    initial = http.json(base + "/jobs", {"limit": 20, "offset": 0,
+                                       "searchText": "", "appliedFacets": {}})
+
+    def facet_nodes(value):
+        if isinstance(value, dict):
+            yield value
+            for child in value.values():
+                yield from facet_nodes(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from facet_nodes(child)
+
+    for facet in facet_nodes(initial.get("facets", [])):
+        if (facet.get("facetParameter") not in ("locationCountry", "locationHierarchy1")
+                and str(facet.get("descriptor", "")).lower() != "country"):
+            continue
+        india = [v["id"] for v in facet.get("values", [])
+                 if isinstance(v, dict) and v.get("descriptor") == "India"]
+        if india and facet.get("facetParameter"):
+            facets = {facet["facetParameter"]: india}
+            break
     while total is None or offset < total:
-        data = http.json(base + "/jobs", {"limit": 20, "offset": offset,
-                                        "searchText": "", "appliedFacets": {}})
+        data = initial if offset == 0 and not facets else http.json(
+            base + "/jobs", {"limit": 20, "offset": offset,
+                            "searchText": "", "appliedFacets": facets})
         rows = data.get("jobPostings")
         if not isinstance(rows, list) or not isinstance(data.get("total"), int):
             raise SourceError("Workday schema changed")
-        if total is not None and data["total"] != total:
+        # Workday returns a zero sentinel after the first page, even with rows.
+        if total is not None and data["total"] not in (0, total):
             raise SourceError("Workday total changed during pagination; retry next run")
-        total = data["total"]
+        if total is None:
+            total = data["total"]
+            if total >= 2000:
+                raise SourceError("Workday search is capped at 2000 results; narrower verified facets required")
+            http.enumerated = total
         if not rows and offset < total:
             raise SourceError("Workday pagination ended early")
         for row in rows:
@@ -348,12 +490,16 @@ def workday(company, http, url):
             if path in seen:
                 raise SourceError("Workday repeated page")
             seen.add(path)
+            http.seen_count = len(seen)
             if SOFTWARE.search(row["title"]) and not EXCLUDED.search(row["title"]):
                 summaries.append(path)
         offset += len(rows)
         if total > 20000:
             raise SourceError("Workday safety limit reached")
+    if len(seen) != total:
+        raise SourceError("Workday listing count mismatch")
     jobs = []
+    http.partial_jobs = jobs
     for path in summaries:
         detail = http.json(base + path).get("jobPostingInfo")
         if not isinstance(detail, dict):
@@ -364,9 +510,183 @@ def workday(company, http, url):
                         canonical(detail.get("externalUrl") or url.rstrip("/") + path),
                         "; ".join(locations), text(detail.get("jobDescription", "")),
                         employment=detail.get("timeType"), posted=detail.get("startDate"),
+                        source_kind="workday", verification_url=base + path,
                         country=(detail.get("country") or {}).get("descriptor")
                         if isinstance(detail.get("country"), dict) else detail.get("country")))
     return jobs, base
+
+
+def eightfold(company, http):
+    parts = urlsplit(company.career_url)
+    base = "https://" + parts.netloc
+    _, config = http.get(company.career_url)
+    domain = re.search(r'_EF_GROUP_ID\s*=\s*["\']([^"\']+)', config)
+    if not domain or domain.group(1) != company.board:
+        raise SourceError("Eightfold public employer-domain configuration mismatch")
+    offset, total, jobs, seen = 0, None, [], set()
+    http.partial_jobs = jobs
+    http.seen_count = 0
+    http.progress_source = base + "/api/pcsx/search"
+    while total is None or offset < total:
+        source = base + "/api/pcsx/search?" + urlencode(
+            {"domain": company.board, "query": "", "location": "India", "start": offset,
+             "sort_by": "timestamp"})
+        data = http.json(source).get("data", {})
+        if data.get("sortBy") != "timestamp":
+            raise SourceError("Eightfold stable posting-date sort was not honored")
+        rows = data.get("positions")
+        if not isinstance(rows, list) or not isinstance(data.get("count"), int):
+            raise SourceError("Eightfold public search schema changed")
+        if total is not None and total != data["count"]:
+            raise SourceError("Eightfold search count changed during pagination")
+        total = data["count"]
+        http.enumerated = total
+        if not rows and offset < total:
+            raise SourceError("Eightfold pagination ended early")
+        for row in rows:
+            if row["id"] in seen:
+                raise SourceError("Eightfold repeated page")
+            seen.add(row["id"])
+            http.seen_count = len(seen)
+            if not SOFTWARE.search(row["name"]) or EXCLUDED.search(row["name"]):
+                continue
+            detail_url = base + "/api/pcsx/position_details?" + urlencode(
+                {"position_id": row["id"], "domain": company.board, "hl": "en"})
+            detail = http.json(detail_url).get("data", {})
+            identifier = detail.get("displayJobId") or detail.get("atsJobId")
+            if not identifier or detail.get("id") != row["id"]:
+                raise SourceError("Eightfold public detail identity mismatch")
+            employment = detail.get("efcustomTextEmploymentType") or detail.get("efcustomTextTimeType")
+            if isinstance(employment, list):
+                employment = "; ".join(employment) or None
+            posted = detail.get("postedTs")
+            if posted is not None:
+                if not isinstance(posted, (int, float)) or isinstance(posted, bool):
+                    raise SourceError("Eightfold posting timestamp is not numeric")
+                try:
+                    posted = datetime.fromtimestamp(posted, timezone.utc).isoformat()
+                except (OverflowError, ValueError, OSError) as exc:
+                    raise SourceError("Eightfold posting timestamp is invalid") from exc
+            jobs.append(Job(company.name, str(identifier), detail["name"],
+                            canonical(detail["publicUrl"]), "; ".join(detail.get("locations", [])),
+                            text(detail.get("jobDescription", "")), employment=employment,
+                            posted=posted, arrangement=detail.get("workLocationOption"),
+                            source_kind="eightfold", verification_url=detail_url))
+        offset += len(rows)
+        if total > 20000:
+            raise SourceError("Eightfold pagination safety limit reached")
+    if len(seen) != total:
+        raise SourceError("Eightfold listing count mismatch")
+    return jobs, base + "/api/pcsx/search"
+
+
+def json_objects(value):
+    if isinstance(value, dict):
+        yield value
+        for child in value.values():
+            yield from json_objects(child)
+    elif isinstance(value, list):
+        for child in value:
+            yield from json_objects(child)
+
+
+def embedded_json(raw, page):
+    yield from page.json_scripts
+    # Decode JSON strings passed to JSON.parse; never execute page JavaScript.
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r'JSON\.parse\(\s*(?=")', raw):
+        try:
+            encoded, _ = decoder.raw_decode(raw, match.end())
+            yield json.loads(encoded)
+        except (json.JSONDecodeError, TypeError):
+            continue
+
+
+def apple(company, http):
+    jobs, seen, offset, total = [], set(), 1, None
+    http.partial_jobs, http.seen_count, http.progress_source = jobs, 0, company.career_url
+    while total is None or len(seen) < total:
+        parts = urlsplit(company.career_url)
+        query = [(k, v) for k, v in parse_qsl(parts.query) if k != "page"] + [("page", str(offset))]
+        url = urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+        final, raw = http.get(url)
+        page = Page(raw)
+        matches = [obj for data in embedded_json(raw, page) for obj in json_objects(data)
+                   if isinstance(obj.get("searchResults"), list) and isinstance(obj.get("totalRecords"), int)]
+        if len(matches) != 1:
+            raise SourceError("Apple public search bootstrap schema changed")
+        data = matches[0]
+        if total is not None and data["totalRecords"] != total:
+            raise SourceError("Apple search count changed during pagination")
+        total = data["totalRecords"]
+        http.enumerated = total
+        rows = data["searchResults"]
+        if not rows and len(seen) < total:
+            raise SourceError("Apple pagination ended early")
+        for row in rows:
+            if row["id"] in seen:
+                raise SourceError("Apple repeated page; page parameter did not advance")
+            seen.add(row["id"])
+            http.seen_count = len(seen)
+            requisition = str(row.get("reqId") or row["positionId"])
+            identifier = str(row["positionId"]) if requisition.startswith("PIPE-") else requisition
+            paths = [link for link, _ in page.anchor_links
+                     if re.search(r"/details/" + re.escape(identifier) + r"/", link)
+                     and "/locationPicker" not in link]
+            if not paths:
+                raise SourceError("Apple result missing its official detail URL")
+            locations = row.get("locations") or row.get("location") or []
+            if isinstance(locations, dict):
+                locations = [locations]
+            countries = [loc.get("countryID", "").removeprefix("iso-country-") for loc in locations]
+            jobs.append(Job(company.name, identifier, row["postingTitle"], canonical(urljoin(final, paths[0])),
+                            "; ".join(loc.get("name", "") for loc in locations),
+                            text(row.get("jobSummary", "")), employment=row.get("employmentType"),
+                            posted=row.get("postDateInGMT") or row.get("postingDate"),
+                            country=countries[0] if countries and len(set(countries)) == 1 else None))
+        offset += 1
+        if offset > 100 or total > 20000:
+            raise SourceError("Apple pagination safety limit reached")
+    if len(seen) != total:
+        raise SourceError("Apple listing count mismatch")
+    return jobs, company.career_url
+
+
+def atlassian(company, http):
+    final, raw = http.get(company.career_url)
+    page = Page(raw)
+    counts = re.findall(r"\b(\d+)\s+jobs\b", text(raw))
+    if len(set(counts)) != 1:
+        raise SourceError("Atlassian total listing count unavailable or ambiguous")
+    total = int(counts[0])
+    links = {}
+    for link, title in page.anchor_links:
+        identifier = re.search(r"/company/careers/details/(\d+)(?:[/?]|$)", link)
+        if identifier and title:
+            links[identifier.group(1)] = (canonical(urljoin(final, link)), title)
+    if len(links) != total:
+        raise SourceError("Atlassian rendered listing count does not match all detail links")
+    http.enumerated = total
+    jobs = []
+    http.partial_jobs, http.seen_count, http.progress_source = jobs, total, final
+    for identifier, (url, title) in links.items():
+        job = Job(company.name, identifier, title, url, "", "")
+        if SOFTWARE.search(title) and not EXCLUDED.search(title):
+            detail_url, detail_raw = http.get(url)
+            detail_page = Page(detail_raw)
+            structured = [value for script in detail_page.scripts for value in job_postings(script)]
+            if structured:
+                matched = [structured_job(company, value, detail_url) for value in structured]
+                job = next((j for j in matched if j.job_id == identifier), job)
+            else:
+                job.description = text(detail_raw)
+                metadata = [value.split(" | ") for heading, value in detail_page.heading_details
+                            if heading == title and len(value.split(" | ")) >= 2]
+                if metadata:
+                    job.location = "; ".join(metadata[0][1:])
+                    job.arrangement = "Remote" if "Remote" in job.location else None
+        jobs.append(job)
+    return jobs, final
 
 
 def amazon(company, http):
@@ -414,6 +734,7 @@ def smartrecruiters(company, http, board):
         if total is not None and data["totalFound"] != total:
             raise SourceError("SmartRecruiters listing changed during pagination")
         total = data["totalFound"]
+        http.enumerated = total
         if not rows and offset < total:
             raise SourceError("SmartRecruiters pagination ended early")
         for row in rows:
@@ -446,8 +767,18 @@ def smartrecruiters(company, http, board):
 
 def portal(company, http, max_pages):
     final, raw = http.get(company.career_url)
+    if company.name == "Confluent" and urlsplit(final).hostname == "www.ibm.com":
+        raise SourceError("Official redirect reaches IBM; a verified Confluent-specific inventory is unavailable",
+                          "company_feed_unavailable")
+    if company.name == "Zomato" and urlsplit(final).hostname in ("www.eternal.com", "eternal.com"):
+        raise SourceError("Official redirect reaches Eternal's hiring page; a verified Zomato inventory is unavailable",
+                          "company_feed_unavailable")
+    if re.search(r"/404(?:[/?]|$)|/not-found(?:[/?]|$)", urlsplit(final).path):
+        raise SourceError("Official careers page returned a soft 404", "portal_unavailable")
     initial = Page(raw)
-    links = [urljoin(final, link) for link in initial.links]
+    initial_base = urljoin(final, initial.base or final)
+    http.allowed(initial_base)
+    links = [urljoin(initial_base, link) for link in initial.links]
     # Follow only tenant board links explicitly published by the employer.
     for link in sorted(set(links)):
         parts = urlsplit(link)
@@ -473,6 +804,8 @@ def portal(company, http, max_pages):
             if content is None:
                 _, content = http.get(url)
             page = Page(content)
+            page_base = urljoin(url, page.base or url)
+            http.allowed(page_base)
             for script in page.scripts:
                 for posting in job_postings(script):
                     job = structured_job(company, posting, url)
@@ -480,13 +813,13 @@ def portal(company, http, max_pages):
                         job.rejection = "Application deadline passed"
                     jobs.append(job)
             for link in page.links:
-                target = urljoin(url, link)
+                target = urljoin(page_base, link)
                 parts = urlsplit(target)
                 if (parts.hostname == seed_host and parts.scheme == "https"
                         and re.search(r"/(?:jobs?|positions?|careers|details|job-detail)[/?-]", parts.path + "/")
                         and target not in visited and not any(target == item[0] for item in queue)):
                     queue.append((target, None))
-        except (SourceError, KeyError, TypeError, ValueError) as exc:
+        except (SourceError, KeyError, TypeError, ValueError, AttributeError) as exc:
             errors.append("{}: {}".format(url, exc))
     errors.append("Generic HTML/JSON-LD discovery cannot prove complete listing coverage"
                   + ("; page limit reached" if queue else ""))
@@ -506,6 +839,24 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         elif company.kind == "smartrecruiters":
             jobs, source = smartrecruiters(company, http, company.board)
             complete, errors = True, []
+        elif company.kind == "workday":
+            jobs, source = workday(company, http, company.career_url)
+            complete, errors = True, []
+        elif company.kind == "eightfold":
+            jobs, source = eightfold(company, http)
+            complete, errors = True, []
+        elif company.kind == "lever":
+            jobs, source = lever(company, http, company.board)
+            complete, errors = True, []
+        elif company.kind == "ashby":
+            jobs, source = ashby(company, http, company.board)
+            complete, errors = True, []
+        elif company.kind == "apple":
+            jobs, source = apple(company, http)
+            complete, errors = True, []
+        elif company.kind == "atlassian":
+            jobs, source = atlassian(company, http)
+            complete, errors = True, []
         else:
             jobs, source, complete, errors = portal(company, http, max_pages)
         coverage.source, coverage.errors = source, errors
@@ -520,7 +871,7 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
                 raise SourceError("Conflicting titles for the same official job ID")
             unique.setdefault(job.job_id, job)
         coverage.jobs = list(unique.values())
-        coverage.seen = len(coverage.jobs)
+        coverage.seen = getattr(http, "enumerated", len(coverage.jobs))
         for job in coverage.jobs:
             if job.rejection:
                 continue
@@ -532,14 +883,27 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
                 job.verified = verify(job, http)
                 if not job.verified:
                     coverage.errors.append("Application acceptance unverified: " + job.url)
+                    coverage.failure_kind = "application_verification_error"
                     complete = False
                 if evaluate(job):
                     coverage.eligible += 1
-            except (SourceError, KeyError, TypeError, ValueError) as exc:
+            except (SourceError, KeyError, TypeError, ValueError, AttributeError) as exc:
                 job.rejection = "Application verification failed"
+                coverage.failure_kind = "application_verification_error"
                 coverage.errors.append("{}: {}".format(job.url, exc))
                 complete = False
         coverage.status = "complete" if complete else "incomplete"
-    except (SourceError, KeyError, TypeError, ValueError) as exc:
+        if not complete and not coverage.failure_kind:
+            coverage.failure_kind = "incomplete_enumeration"
+    except (SourceError, KeyError, TypeError, ValueError, AttributeError) as exc:
         coverage.errors.append(str(exc))
+        coverage.failure_kind = getattr(exc, "kind", "parser_or_query_error")
+        if getattr(http, "seen_count", 0):
+            coverage.status = "incomplete"
+            coverage.seen = http.seen_count
+            coverage.source = http.progress_source
+            coverage.jobs = getattr(http, "partial_jobs", [])
+            for job in coverage.jobs:
+                job.verified = False
+                job.rejection = "Source enumeration incomplete; eligibility not verified"
     return coverage

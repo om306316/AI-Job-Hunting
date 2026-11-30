@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 from job_tracker.__main__ import connector_payload, export_pending, main
 from job_tracker.companies import COMPANIES
@@ -12,7 +13,8 @@ from job_tracker.digest import render
 from job_tracker.eligibility import evaluate
 from job_tracker.models import Company, Coverage, Job, canonical
 from job_tracker.sources import (
-    Http, SourceError, amazon, collect, lever, smartrecruiters, structured_job, verify, workday,
+    Http, SourceError, amazon, apple, ashby, atlassian, collect, eightfold, lever, smartrecruiters,
+    structured_job, verify, workday,
 )
 from job_tracker.store import StateError, Store, run_lock
 
@@ -99,6 +101,15 @@ class FakeHttp:
         if isinstance(self.page, Exception):
             raise self.page
         return url, self.page
+
+
+class PagesHttp(FakeHttp):
+    def get(self, url, payload=None):
+        self.calls.append((url, payload))
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return url, response
 
 
 class SourceTests(unittest.TestCase):
@@ -203,6 +214,198 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(http.calls[0][1]["offset"], 0)
         with self.assertRaisesRegex(SourceError, "ended early"):
             workday(company, FakeHttp(company, [{"total": 2, "jobPostings": []}]), company.career_url)
+
+    def test_workday_zero_total_sentinel_and_india_facet(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        rows = [{"externalPath": "/job/" + str(i), "title": "Accountant"} for i in range(21)]
+        initial = {"total": 2000, "jobPostings": [], "facets": [{
+            "facetParameter": "locationCountry",
+            "values": [{"id": "india-country-id", "descriptor": "India"}]}]}
+        http = FakeHttp(company, [initial, {"total": 21, "jobPostings": rows[:20]},
+                                  {"total": 0, "jobPostings": rows[20:]}])
+        jobs, _ = workday(company, http, company.career_url)
+        self.assertEqual(jobs, [])
+        self.assertEqual(http.enumerated, 21)
+        self.assertEqual(http.calls[1][1]["appliedFacets"], {"locationCountry": ["india-country-id"]})
+        self.assertEqual(http.calls[2][1]["offset"], 20)
+
+    def test_workday_capped_search_cannot_claim_complete(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        with self.assertRaisesRegex(SourceError, "capped"):
+            workday(company, FakeHttp(company, [{"total": 2000, "jobPostings": []}]), company.career_url)
+
+    def test_listing_overshoot_cannot_claim_complete(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        with self.assertRaisesRegex(SourceError, "count mismatch"):
+            workday(company, FakeHttp(company, [{"total": 1, "jobPostings": [
+                {"externalPath": "/job/1", "title": "Accountant"},
+                {"externalPath": "/job/2", "title": "Accountant"}]}]), company.career_url)
+        company = replace(self.company, kind="eightfold", board="example.com")
+        with self.assertRaisesRegex(SourceError, "count mismatch"):
+            eightfold(company, FakeHttp(company, [{"data": {"count": 1, "sortBy": "timestamp",
+                "positions": [{"id": 1, "name": "Accountant"}, {"id": 2, "name": "Accountant"}]}}],
+                '<script>window._EF_GROUP_ID = "example.com";</script>'))
+
+    def test_current_public_application_metadata_is_checked(self):
+        candidate = job(source_kind="workday", verification_url="https://example.com/api/job/123")
+        info = {"jobReqId": "123", "title": candidate.title, "canApply": True, "posted": True,
+                "jobDescription": candidate.description, "timeType": "Full-time", "location": "India",
+                "country": {"descriptor": "India"}}
+        http = FakeHttp(self.company, [{"jobPostingInfo": info}], "<h1>Software Engineer II</h1>")
+        self.assertTrue(verify(candidate, http))
+        for change in ({"canApply": False}, {"posted": False},
+                       {"jobDescription": "Full-time. 10 years of software experience."},
+                       {"jobReqId": "124"}, {"timeType": "Part-time"}):
+            with self.subTest(change=change):
+                self.assertFalse(verify(job(source_kind="workday",
+                                           verification_url="https://example.com/api/job/123"),
+                                        FakeHttp(self.company, [{"jobPostingInfo": dict(info, **change)}],
+                                                 "<h1>Software Engineer II</h1>")))
+
+    def test_eightfold_identity_dates_pagination_and_no_seniority_inference(self):
+        company = replace(self.company, kind="eightfold", board="example.com")
+        row = {"id": 555, "displayJobId": "123", "name": "Software Engineer II"}
+        detail = dict(row, publicUrl="https://example.com/careers/job/555",
+                      jobDescription=job().description, locations=["India"], postedTs=1793443200,
+                      efcustomTextEmploymentType=["Full-Time"], workLocationOption="hybrid")
+        http = FakeHttp(company, [{"data": {"count": 2, "sortBy": "timestamp", "positions": [row]}}, {"data": detail},
+                                  {"data": {"count": 2, "sortBy": "timestamp", "positions": [
+                                      {"id": 556, "name": "Senior Software Engineer"}]}}],
+                        '<script>window._EF_GROUP_ID = "example.com";</script>')
+        jobs, _ = eightfold(company, http)
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0].job_id, "123")
+        self.assertEqual(jobs[0].employment, "Full-Time")
+        self.assertIsNotNone(jobs[0].posted)
+        self.assertIn("start=1", http.calls[-1][0])
+        self.assertIn("sort_by=timestamp", http.calls[-1][0])
+        self.assertEqual(http.enumerated, 2)
+        with self.assertRaisesRegex(SourceError, "sort was not honored"):
+            eightfold(company, FakeHttp(company, [
+                {"data": {"count": 0, "positions": [], "sortBy": "distance"}}],
+                '<script>window._EF_GROUP_ID = "example.com";</script>'))
+
+    def test_shared_eightfold_tenant_scope_is_not_widened(self):
+        company = Company("PayPal", "https://paypal.eightfold.ai/careers", "eightfold", "paypal.com")
+        with self.assertRaises(SourceError):
+            Http(company).allowed("https://another.eightfold.ai/careers")
+
+    def test_ashby_preserves_actual_secondary_india_country(self):
+        row = {"id": "123", "title": "Software Engineer II",
+               "jobUrl": "https://jobs.ashbyhq.com/example/123", "employmentType": "FullTime",
+               "descriptionHtml": "3 years of software experience", "location": "US-Remote",
+               "address": {"postalAddress": {"addressCountry": "United States"}},
+               "secondaryLocations": [{"location": "IN-Remote", "address": {
+                   "postalAddress": {"addressCountry": "India"}}}]}
+        jobs, _ = ashby(self.company, FakeHttp(self.company, [{"jobs": [row]}]), "example")
+        self.assertIsNone(jobs[0].country)
+        self.assertIn("India", jobs[0].location)
+        self.assertTrue(evaluate(jobs[0], require_verified=False))
+
+    def test_parser_failure_is_distinct_from_portal_failure(self):
+        unavailable = collect(self.company, http=FakeHttp(
+            self.company, [SourceError("HTTP 404", "portal_unavailable")]))
+        malformed = collect(self.company, http=FakeHttp(self.company, [[]]))
+        self.assertEqual(unavailable.failure_kind, "portal_unavailable")
+        self.assertEqual(malformed.failure_kind, "parser_or_query_error")
+        self.assertEqual(malformed.status, "failed")
+
+    def test_rate_limit_preserves_partial_enumeration_without_alerting(self):
+        company = replace(self.company, kind="eightfold", board="example.com")
+        http = FakeHttp(company, [
+            {"data": {"count": 2, "sortBy": "timestamp",
+                      "positions": [{"id": 1, "name": "Senior Software Engineer"}]}},
+            SourceError("HTTP 429", "source_rate_limited")],
+            '<script>window._EF_GROUP_ID = "example.com";</script>')
+        result = collect(company, http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 1, 0))
+        self.assertEqual(result.failure_kind, "source_rate_limited")
+
+    def test_long_retry_after_does_not_retry_early(self):
+        http = Http(self.company, retries=1)
+        error = HTTPError(self.company.career_url, 429, "rate limited", {"Retry-After": "120"}, None)
+        with patch.object(http.opener, "open", side_effect=error) as request, \
+                patch("job_tracker.sources.time.sleep"):
+            with self.assertRaisesRegex(SourceError, "longer Retry-After") as failure:
+                http.get(self.company.career_url)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(failure.exception.kind, "source_rate_limited")
+
+    def test_workday_custom_country_facet_not_unrelated_india_value(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        initial = {"total": 2000, "jobPostings": [], "facets": [
+            {"facetParameter": "jobFamilyGroup", "values": [{"descriptor": "India", "id": "not-country"}]},
+            {"facetParameter": "custom_country", "descriptor": "Country",
+             "values": [{"descriptor": "India", "id": "india-country"}]}]}
+        http = FakeHttp(company, [initial, {"total": 0, "jobPostings": []}])
+        self.assertEqual(workday(company, http, company.career_url)[0], [])
+        self.assertEqual(http.calls[1][1]["appliedFacets"], {"custom_country": ["india-country"]})
+
+    def test_google_style_base_href_resolves_actual_detail_path(self):
+        company = replace(self.company, kind="portal")
+        http = PagesHttp(company, [
+            '<base href="https://example.com/careers/"><a href="jobs/results/123-engineer">Role</a>',
+            "<h1>Software Engineer II</h1>"])
+        result = collect(company, max_pages=2, http=http)
+        self.assertEqual(http.calls[1][0], "https://example.com/careers/jobs/results/123-engineer")
+        self.assertEqual(result.status, "incomplete")
+        with self.assertRaises(SourceError):
+            Http(company).allowed("https://other.example.net/careers/")
+
+    def test_apple_embedded_json_pagination_and_true_unknowns(self):
+        company = replace(self.company, kind="apple")
+        def page(identifier, requisition=None):
+            data = {"search": {"totalRecords": 2, "searchResults": [{
+                "id": requisition or "POST-" + identifier, "reqId": requisition,
+                "positionId": identifier, "postingTitle": "Software Engineer II",
+                "jobSummary": "Design backend APIs.", "standardWeeklyHours": 40,
+                "locations": [{"name": "Bengaluru", "countryID": "iso-country-IND"}]}]}}
+            return '<script>window.state=JSON.parse(' + json.dumps(json.dumps(data)) + ');</script>' + \
+                   '<a href="/en-in/details/' + (requisition or identifier) + '/software-engineer">Role</a>'
+        http = PagesHttp(company, [page("123"), page("124")])
+        jobs, _ = apple(company, http)
+        self.assertEqual([j.job_id for j in jobs], ["123", "124"])
+        self.assertIn("page=2", http.calls[1][0])
+        self.assertEqual(jobs[0].country, "IND")
+        self.assertIsNone(jobs[0].posted)
+        self.assertIsNone(jobs[0].employment)
+        self.assertFalse(evaluate(jobs[0], require_verified=False))
+        with self.assertRaisesRegex(SourceError, "repeated page"):
+            apple(company, PagesHttp(company, [page("123"), page("123")]))
+        with self.assertRaisesRegex(SourceError, "official detail URL"):
+            apple(company, PagesHttp(company, [page("123").split("<a ")[0]]))
+        variant = page("123", "123-0321")
+        jobs, _ = apple(company, PagesHttp(company, [variant, page("124")]))
+        self.assertEqual(jobs[0].job_id, "123-0321")
+        self.assertIn("/details/123-0321/", jobs[0].url)
+
+    def test_atlassian_count_agreement_and_role_specific_location(self):
+        company = replace(self.company, kind="atlassian")
+        listing = '<p>1 jobs</p><a href="/company/careers/details/123">Software Engineer II</a>'
+        detail = '<script>window.countryCode="IN";</script><h1>Software Engineer II</h1>' + \
+                 '<p>Engineering | San Francisco, United States | Remote, Remote</p>'
+        jobs, _ = atlassian(company, PagesHttp(company, [listing, detail]))
+        self.assertIn("United States", jobs[0].location)
+        self.assertIsNone(jobs[0].country)
+        self.assertIsNone(jobs[0].employment)
+        self.assertFalse(evaluate(jobs[0], require_verified=False))
+        with self.assertRaisesRegex(SourceError, "does not match"):
+            atlassian(company, PagesHttp(company, [listing.replace("1 jobs", "2 jobs")]))
+
+    def test_parent_company_redirect_cannot_supply_other_brand_jobs(self):
+        company = Company("Zomato", "https://www.eternal.com/careers/", trusted_hosts=("www.eternal.com",))
+        result = collect(company, http=FakeHttp(company, page="<h1>Careers at Eternal</h1>"))
+        self.assertEqual(result.failure_kind, "company_feed_unavailable")
+        self.assertEqual(result.jobs, [])
+
+    def test_current_structured_requirements_override_stale_feed_metadata(self):
+        base = {"@type": "JobPosting", "title": "Software Engineer II", "identifier": {"value": "123"},
+                "jobLocation": {"address": {"addressCountry": "IN", "addressLocality": "Pune"}}}
+        for changes in ({"description": "Full-time. 10 years of software experience."},
+                        {"description": job().description, "employmentType": "Contract"}):
+            page = '<h1>Software Engineer II</h1><form>123 Apply now</form><script type="application/ld+json">' + \
+                   json.dumps(dict(base, **changes)) + "</script>"
+            self.assertFalse(verify(job(), FakeHttp(self.company, page=page)))
 
     def test_dynamic_portal_never_claims_complete(self):
         company = replace(self.company, kind="portal")
