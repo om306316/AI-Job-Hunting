@@ -11,7 +11,7 @@ from job_tracker.__main__ import connector_payload, export_pending, main
 from job_tracker.companies import COMPANIES
 from job_tracker.digest import render
 from job_tracker.eligibility import evaluate
-from job_tracker.models import Company, Coverage, Job, canonical
+from job_tracker.models import Company, Coverage, Job, canonical, text
 from job_tracker.sources import (
     Http, SourceError, amazon, apple, ashby, atlassian, collect, eightfold, lever, smartrecruiters,
     structured_job, verify, workday, microsoft_queries,
@@ -94,7 +94,8 @@ class EligibilityTests(unittest.TestCase):
         self.assertTrue(evaluate(job(title="Member of Technical Staff")))
         self.assertTrue(evaluate(job(title="Software Engineer", description="3 years experience in Elixir.")))
         for title in ("Software Account Executive", "Software Engineer III", "Embedded Software Engineer",
-                      "Senior Data Scientist", "Software Test Engineer", "Principal Member of Technical Staff"):
+                      "Senior Data Scientist", "Software Test Engineer", "Principal Member of Technical Staff",
+                      "MTS III Software Engineer", "Software Development Engineer in Test"):
             self.assertFalse(evaluate(job(title=title)), title)
         candidate = job(description="3 years experience. Partner with hardware engineers to build backend APIs.")
         self.assertTrue(evaluate(candidate))
@@ -397,6 +398,32 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(result.eligible, 1)
         self.assertTrue(result.jobs[0].verified)
         self.assertEqual(sum("/position_details" in url for url, _ in http.calls), 1)
+
+    def test_eightfold_virtual_id_joins_metadata_without_inventing_ats_id(self):
+        candidate = job(job_id="ATS-123", url="https://example.com/careers/job/555",
+                        source_kind="eightfold",
+                        verification_url="https://example.com/api/position_details?position_id=555")
+        value = {"@type": "JobPosting", "title": candidate.title, "employmentType": "FULL_TIME",
+                 "jobLocation": {"address": {"addressCountry": "India"}}}
+        detail = structured_job(self.company, value, candidate.url, candidate)
+        self.assertEqual(detail.job_id, "ATS-123")
+        with self.assertRaises(SourceError):
+            structured_job(self.company, value, candidate.url)
+
+    def test_hidden_portal_configuration_is_not_a_job_closure(self):
+        candidate = job(source_kind="eightfold", verification_url="https://example.com/api/job/123")
+        detail = {"displayJobId": "123", "name": candidate.title,
+                  "jobDescription": candidate.description, "locations": ["India"],
+                  "efcustomTextEmploymentType": ["Full-Time"],
+                  "positionUserActions": {"applyAction": {"status": "log_in"}}}
+        page = '<code style="display: none;">{"error":"This job is closed"}</code>' \
+               '<p>Software Engineer II</p>'
+        self.assertTrue(verify(candidate, FakeHttp(self.company, page=page),
+                               fresh_metadata={"data": detail}))
+        self.assertFalse(verify(candidate, FakeHttp(self.company, page="<p>This job is closed</p>"),
+                                fresh_metadata={"data": detail}))
+        self.assertEqual(text("<div hidden>ignored</div><p>3<br aria-hidden=true> years experience</p>"),
+                         "3 years experience")
 
     def test_ashby_preserves_actual_secondary_india_country(self):
         row = {"id": "123", "title": "Software Engineer II",

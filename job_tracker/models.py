@@ -2,6 +2,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from html import unescape
 from html.parser import HTMLParser
+import re
 from typing import List, Optional, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -15,16 +16,27 @@ class TextParser(HTMLParser):
         super().__init__()
         self.parts = []
         self.hidden = 0
+        self.tags = []
 
     def handle_starttag(self, tag, attrs):
-        if tag in ("script", "style"):
-            self.hidden += 1
-        elif tag in ("p", "br", "li", "div", "h1", "h2", "h3"):
+        attrs = dict(attrs)
+        hidden = (tag in ("script", "style", "template", "noscript") or "hidden" in attrs
+                  or (attrs.get("aria-hidden") or "").lower() == "true"
+                  or bool(re.search(r"display\s*:\s*none|visibility\s*:\s*hidden",
+                                    attrs.get("style") or "", re.I)))
+        if tag not in ("area", "base", "br", "col", "embed", "hr", "img", "input",
+                       "link", "meta", "param", "source", "track", "wbr"):
+            self.tags.append((tag, hidden))
+            self.hidden += int(hidden)
+        if not self.hidden and tag in ("p", "br", "li", "div", "h1", "h2", "h3"):
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
-        if tag in ("script", "style"):
-            self.hidden = max(0, self.hidden - 1)
+        for index in range(len(self.tags) - 1, -1, -1):
+            if self.tags[index][0] == tag:
+                self.hidden -= sum(int(hidden) for _, hidden in self.tags[index:])
+                del self.tags[index:]
+                break
 
     def handle_data(self, data):
         if not self.hidden:

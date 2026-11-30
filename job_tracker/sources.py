@@ -236,11 +236,16 @@ def structured_job(company, value, page_url, expected_job=None):
     identifier = value.get("identifier")
     if isinstance(identifier, dict):
         identifier = identifier.get("value")
+    identities = [expected_job.job_id] if expected_job else []
+    if expected_job and expected_job.source_kind == "eightfold" and expected_job.verification_url:
+        position = dict(parse_qsl(urlsplit(expected_job.verification_url).query)).get("position_id")
+        if position:
+            identities.append(position)
     if not identifier and expected_job and (
             canonical(value.get("url") or page_url) == canonical(expected_job.url)
             and value.get("title") == expected_job.title
-            and re.search(r"(?<![A-Za-z0-9])" + re.escape(expected_job.job_id)
-                          + r"(?![A-Za-z0-9])", page_url)):
+            and any(re.search(r"(?<![A-Za-z0-9])" + re.escape(identity)
+                              + r"(?![A-Za-z0-9])", page_url) for identity in identities)):
         identifier = expected_job.job_id
     if not identifier:
         raise SourceError("JobPosting has no explicit ID: " + page_url)
@@ -296,7 +301,8 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
             accepting = detail.get("canApply") is True and detail.get("posted") is True
             identifier, title = detail.get("jobReqId"), detail.get("title")
             job.description = text(detail.get("jobDescription", ""))
-            job.employment = detail.get("timeType")
+            if detail.get("timeType") is not None:
+                job.employment = detail["timeType"]
             job.location = "; ".join([detail.get("location", "")] +
                                      (detail.get("additionalLocations") or []))
             country = detail.get("country")
@@ -308,9 +314,11 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
             identifier, title = detail.get("displayJobId") or detail.get("atsJobId"), detail.get("name")
             job.description = text(detail.get("jobDescription", ""))
             job.location = "; ".join(detail.get("locations", []))
-            job.employment = detail.get("efcustomTextEmploymentType") or detail.get("efcustomTextTimeType")
-            if isinstance(job.employment, list):
-                job.employment = "; ".join(job.employment) or None
+            employment = detail.get("efcustomTextEmploymentType") or detail.get("efcustomTextTimeType")
+            if isinstance(employment, list):
+                employment = "; ".join(employment) or None
+            if employment is not None:
+                job.employment = employment
             job.arrangement = detail.get("workLocationOption")
         else:
             raise SourceError("Unknown application verification contract")

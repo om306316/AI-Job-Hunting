@@ -40,8 +40,8 @@ YEARS_BEFORE = re.compile(
 SPECIALTY = re.compile(
     r"\b(?:hardware|asic|firmware|embedded|silicon|rtl|verification engineer|"
     r"research scientist|data scien(?:tist|ce)|quality assurance|qa(?:[- ]only)?|sdet|"
-    r"software (?:test|quality)|test engineer)\b", re.I)
-OTHER_LEVEL = re.compile(r"\b(?:engineer|developer|sde|staff)\s*[- ,]?(?:iii|iv|v|[3-9])\b", re.I)
+    r"software (?:test|quality)|test engineer|engineer in test|test automation)\b", re.I)
+OTHER_LEVEL = re.compile(r"\b(?:engineer|developer|sde|staff|mts)\s*[- ,]?(?:iii|iv|v|[3-9])\b", re.I)
 SENIOR = re.compile(r"\b(?:senior|sr\.?)\b", re.I)
 
 
@@ -77,7 +77,8 @@ def evaluate(job: Job, require_verified=True) -> bool:
     job.rejection = None
     job.tier = "excluded"
     job.minimum_experience = None
-    score(job)
+    job.fit_score = 0
+    job.matched_skills = []
 
     def reject(reason):
         job.rejection = reason
@@ -134,6 +135,7 @@ def evaluate(job: Job, require_verified=True) -> bool:
         return reject("Live application acceptance unverified")
     if job.verified:
         job.evidence.append("Live official application page verified")
+    score(job)
     if not job.arrangement:
         match = re.search(
             r"\b(?:this role|this position|work arrangement|working model|work location)"
