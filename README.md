@@ -46,6 +46,11 @@ python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 Every run still dispatches all 44 companies, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
 Eightfold reads are paced across companies, not independently per worker.
+Microsoft uses deduplicated India keyword queries (software titles and the
+technology signals in `job_tracker\profile.py`) rather than the entire inventory.
+Pagination is checked for each query; `scope: targeted_keyword_queries` is not
+full-inventory coverage. A rate limit stops the remaining queries, rather than
+trying alternate keywords to evade throttling.
 `Retry-After` is honored; a requested wait beyond the bounded retry budget is
 recorded for the next run instead of retrying early.
 
@@ -113,8 +118,13 @@ pages are not accepted as verified inventories for the requested brands.
 Coverage includes `failure_kind`: portal/transport failure, unverified
 redirect, parser/query failure, rate limit, missing company-specific feed,
 incomplete enumeration or application verification failure. Partial observed
-counts survive an interrupted Workday/Eightfold/Apple enumeration, but those
-records are not treated as verified eligible jobs. The latest actual
+counts survive an interrupted Workday/Eightfold/Apple enumeration. Eightfold
+partial candidates can qualify only after their just-fetched detail response
+confirms the exact identity and accepting action, and their official application
+URL is checked live; a throttled API is not queried again to verify that subset.
+Other unverified partial records never enter the digest. Workday requisitions
+with no public title/application path are reported as unavailable, while other
+public records can still be verified; the company remains incomplete. The latest actual
 per-company result is `.tracker\latest-coverage.json`; history remains in
 SQLite, including earlier successful runs when a later inventory changes
 mid-pagination. Complete coverage is **run-specific**, not a promise that a
@@ -141,13 +151,31 @@ admitted. "Remote" alone and an India mention in company-description text do not
 establish a location. Preferred cities rank higher; other confirmed India
 locations are permitted.
 
-Titles/level metadata exclude internships, graduates, SDE1/entry-level,
-senior/staff/principal/lead, architects, and management. SDE2/Software Engineer II
-and equivalent explicit level evidence are accepted; unlevelled titles require
-an explicit mid-level/intermediate statement, approximately 3-6 years, component
-design/ownership and delivery/testing evidence. **Years alone never establish
-equivalence.** Ambiguous levels and missing full-time evidence are excluded,
-even if that reduces recall. Minimums above the mid-level range are excluded.
+The revised user-directed policy accepts software engineering titles, including
+Senior Software Engineer, Backend/Full Stack Engineer and Member of Technical
+Staff, with a stated required minimum of **1-4 years**. A range such as 3-5 is
+evaluated by its minimum, not its upper bound. Mandatory requirements are kept
+separate from preferred qualifications; a lower specialty requirement does not
+override a higher overall minimum. SDE2/Engineer II or explicit intermediate
+metadata may qualify without stated years, which remain unavailable.
+
+Internships, graduates, SDE1/entry-level, explicit Engineer III or higher without
+verified equivalence, staff/principal/lead, architects and management remain
+excluded, as do hardware/ASIC/firmware/embedded, research scientist, QA-only and
+data-science-only specialties. Required minimums above four years are excluded.
+Otherwise relevant titles without stated experience, including senior titles,
+go in a separate **needs-review** tier, never the email outbox. India, explicit
+full-time employment and live application verification are still mandatory.
+When a feed omits employment type, matching official JobPosting metadata is
+checked before rejecting it as unavailable. Known feed IDs may join ID-less
+detail metadata only by exact title and the same official ID-bearing URL.
+
+Technology fit is a deterministic keyword score, not a probability or a claim
+that all qualifications are met. Core and adjacent technologies receive
+documented weights in `job_tracker\profile.py`, capped at 100; matched skills
+are shown per job. Fit ranks first, followed by preferred city and backend/
+full-stack title. Stack mismatch alone never excludes an otherwise eligible job.
+No resume contact details or employment history are stored in source.
 
 For an otherwise eligible candidate, a fresh official application page must
 contain the exact role heading or matching JobPosting identity, the job ID,
@@ -171,7 +199,7 @@ such as `gh_jid` are retained. Duplicate observations are merged, conflicting
 identities fail explicitly, and accepted IDs never renotify after updates or
 reopening. A genuinely new ID is new, including a reused canonical URL.
 
-Only complete enumeration can mark absent historical jobs inactive.
+Only complete **full-inventory** enumeration can mark absent historical jobs inactive.
 Failed/incomplete sources preserve history. One OS file lock protects each
 state directory against concurrent operations; SQLite transactions and FULL
 synchronous writes protect durable state. Interrupted runs are recorded.
@@ -189,6 +217,7 @@ Generated, Git-ignored outputs:
 * `.tracker\latest-coverage.json`: actual latest run/coverage/outbox summary.
 * `.tracker\pending-digest.json`: durable digest metadata plus mail-tool arguments.
 * `.tracker\pending-digest.html`: HTML preview, present only for a pending digest.
+* `.tracker\needs-review.json`: fresh verified review candidates, explicitly not email-eligible.
 
 The subject is `New SDE2 Job Openings in India – [Date] – [Number of Jobs]`,
 using the India calendar date. The HTML leads with totals, represented

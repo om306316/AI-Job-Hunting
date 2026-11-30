@@ -86,6 +86,12 @@ class Store:
         if "failure_kind" not in {row["name"] for row in self.db.execute("PRAGMA table_info(coverage)")}:
             self.db.execute("ALTER TABLE coverage ADD COLUMN failure_kind TEXT")
             self.db.commit()
+        columns = {row["name"] for row in self.db.execute("PRAGMA table_info(coverage)")}
+        for name, definition in (("needs_review", "INTEGER NOT NULL DEFAULT 0"),
+                                 ("scope", "TEXT NOT NULL DEFAULT 'full_inventory'")):
+            if name not in columns:
+                self.db.execute("ALTER TABLE coverage ADD COLUMN " + name + " " + definition)
+        self.db.commit()
 
     def close(self):
         self.db.close()
@@ -110,14 +116,15 @@ class Store:
         with self.db:
             for coverage in coverages:
                 self.db.execute("""INSERT INTO coverage
-                                (run_id,company,status,source,seen,eligible,errors,failure_kind)
-                                VALUES (?,?,?,?,?,?,?,?)""",
+                                (run_id,company,status,source,seen,eligible,errors,failure_kind,needs_review,scope)
+                                VALUES (?,?,?,?,?,?,?,?,?,?)""",
                                 (identifier, coverage.company, coverage.status, coverage.source,
-                                 coverage.seen, coverage.eligible, json.dumps(coverage.errors), coverage.failure_kind))
+                                 coverage.seen, coverage.eligible, json.dumps(coverage.errors), coverage.failure_kind,
+                                 coverage.needs_review, coverage.scope))
                 seen = set()
                 for job in coverage.jobs:
                     seen.add(job.job_id)
-                    eligible = job.verified and not job.rejection
+                    eligible = job.verified and job.tier == "confirmed" and not job.rejection
                     data = json.dumps(job.data(), ensure_ascii=False)
                     self.db.execute("""
                         INSERT INTO jobs(company,job_id,url,data,first_discovered,last_checked,
@@ -128,12 +135,12 @@ class Store:
                             last_verified=COALESCE(excluded.last_verified,jobs.last_verified),
                             active=1,eligible=excluded.eligible
                     """, (job.company, job.job_id, job.url, data, timestamp, timestamp,
-                          timestamp if eligible else None, int(eligible)))
+                          timestamp if job.verified else None, int(eligible)))
                     self.db.execute("INSERT OR IGNORE INTO urls VALUES (?,?,?)",
                                     (job.company, job.job_id, job.url))
                     if eligible:
                         current.append(job)
-                if coverage.status == "complete":
+                if coverage.status == "complete" and coverage.scope == "full_inventory":
                     for row in self.db.execute("SELECT job_id FROM jobs WHERE company=?",
                                                (coverage.company,)).fetchall():
                         if row["job_id"] not in seen:
@@ -163,7 +170,8 @@ class Store:
                 payload["coverage"] = [
                     {"company": c.company, "status": c.status, "seen": c.seen,
                      "eligible": c.eligible, "errors": c.errors,
-                     "failure_kind": c.failure_kind} for c in coverages]
+                     "failure_kind": c.failure_kind, "needs_review": c.needs_review,
+                     "scope": c.scope} for c in coverages]
                 self.db.execute("INSERT INTO outbox VALUES (?,?, 'pending',?,NULL,NULL)",
                                 (digest_id, timestamp, json.dumps(payload, ensure_ascii=False)))
                 for job in available:
@@ -187,6 +195,15 @@ class Store:
     def pending(self):
         row = self.db.execute("SELECT * FROM outbox WHERE status='pending' ORDER BY created DESC LIMIT 1").fetchone()
         return dict(row) if row else None
+
+    def needs_review(self):
+        latest = self.db.execute("SELECT id FROM runs ORDER BY started DESC LIMIT 1").fetchone()
+        if not latest:
+            return []
+        rows = self.db.execute("""SELECT j.data FROM jobs j JOIN runs r ON j.last_checked=r.finished
+                                  WHERE r.id=? AND j.active=1""", (latest["id"],))
+        return [data for data in (json.loads(row["data"]) for row in rows)
+                if data.get("verified") and data.get("tier") == "needs_review"]
 
     def claim(self, identifier):
         with self.db:

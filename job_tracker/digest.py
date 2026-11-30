@@ -14,7 +14,7 @@ def rank(job):
         r"bengaluru|bangalore|hyderabad|pune|gurgaon|gurugram|noida|delhi|mumbai|chennai",
         job.location, re.I))
     backend = bool(re.search(r"backend|back.end|full.stack", job.title, re.I))
-    return (-int(preferred), -int(backend), job.company, job.title, job.job_id)
+    return (-job.fit_score, -int(preferred), -int(backend), job.company, job.title, job.job_id)
 
 
 def description(job):
@@ -55,9 +55,12 @@ def render(jobs, date=None):
             pieces.append("<td>{}</td>".format(esc(value)))
         pieces.append('<td><a href="{}">Apply</a></td></tr>'.format(esc(canonical(job.url))))
         pieces.append('<tr><td colspan="7">Work arrangement: {}. {}. '
-                      'Updated: {}. Eligibility evidence: {}</td></tr>'.format(
+                      'Updated: {}. Technology fit: {}/100; matched skills: {}. '
+                      'Eligibility evidence: {}</td></tr>'.format(
                           esc(job.arrangement or "Unavailable"), esc(description(job)),
-                          esc(job.updated or "Unavailable"), esc("; ".join(job.evidence))))
+                          esc(job.updated or "Unavailable"), job.fit_score,
+                          esc(", ".join(job.matched_skills) or "No keyword matches"),
+                          esc("; ".join(job.evidence))))
     pieces.append("</tbody></table>")
     return {"subject": subject, "body": {"contentType": "HTML", "content": "".join(pieces)},
             "job_count": count, "company_count": companies, "date": date}

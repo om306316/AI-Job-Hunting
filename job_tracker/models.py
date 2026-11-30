@@ -43,7 +43,8 @@ def canonical(url: str) -> str:
         raise ValueError("An official HTTPS URL is required")
     query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
              if not k.lower().startswith("utm_") and k.lower() not in
-             ("source", "ref", "referrer", "lever-source")]
+             ("source", "ref", "referrer", "lever-source")
+             and not (parts.hostname.lower().endswith("amazon.jobs") and k.lower() in ("cmpid", "ss"))]
     return urlunsplit(("https", parts.netloc.lower(), parts.path or "/",
                        urlencode(sorted(query)), ""))
 
@@ -68,6 +69,11 @@ class Job:
     rejection: Optional[str] = None
     source_kind: Optional[str] = None
     verification_url: Optional[str] = None
+    required_qualifications: Optional[str] = None
+    tier: str = "excluded"
+    minimum_experience: Optional[int] = None
+    fit_score: int = 0
+    matched_skills: List[str] = field(default_factory=list)
 
     def data(self):
         return asdict(self)
@@ -92,3 +98,5 @@ class Coverage:
     errors: List[str] = field(default_factory=list)
     jobs: List[Job] = field(default_factory=list)
     failure_kind: Optional[str] = None
+    needs_review: int = 0
+    scope: str = "full_inventory"

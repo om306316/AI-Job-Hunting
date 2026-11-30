@@ -35,6 +35,9 @@ def connector_payload(payload, recipient=None):
 
 
 def export_pending(store):
+    atomic_write(store.directory / "needs-review.json", json.dumps(
+        {"tier": "needs_review", "email_eligible": False, "jobs": store.needs_review()},
+        indent=2, ensure_ascii=False))
     row = store.pending()
     paths = [store.directory / "pending-digest.json", store.directory / "pending-digest.html"]
     if not row:
@@ -58,8 +61,8 @@ def execute_run(store, args):
         for future in as_completed(futures):
             coverage = future.result()
             coverages.append(coverage)
-            print("{}: {} ({} listings, {} eligible){}".format(
-                coverage.company, coverage.status, coverage.seen, coverage.eligible,
+            print("{}: {} ({} listings, {} confirmed, {} needs review){}".format(
+                coverage.company, coverage.status, coverage.seen, coverage.eligible, coverage.needs_review,
                 ": " + "; ".join(coverage.errors[:2]) if coverage.errors else ""), file=sys.stderr)
     coverages.sort(key=lambda c: c.company)
     digest_id = store.save_run(identifier, coverages)
@@ -70,7 +73,8 @@ def execute_run(store, args):
             "complete": sum(c.status == "complete" for c in coverages),
             "incomplete": sum(c.status == "incomplete" for c in coverages),
             "failed": sum(c.status == "failed" for c in coverages),
-            "eligible": sum(c.eligible for c in coverages), "pending_digest": digest_id}
+            "eligible": sum(c.eligible for c in coverages),
+            "needs_review": sum(c.needs_review for c in coverages), "pending_digest": digest_id}
 
 
 def main(argv=None):
