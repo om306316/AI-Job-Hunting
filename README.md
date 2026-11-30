@@ -9,8 +9,8 @@ configured local Outlook account described below.
 **All 44 companies are checked on every run, but complete source support is not
 yet available for every company. Incomplete/failed coverage is never reported as
 "no openings."** The `daily` command can send through locally configured Outlook;
-the other discovery/export commands do not send. Scheduling is managed separately
-by the owning Project, not installed by this repository.
+the other discovery/export commands do not send. The owning Project manages the
+local email schedule; the site-only cloud schedule is documented below.
 
 ## Run locally
 
@@ -351,7 +351,7 @@ in the posting. All other eligible roles are `aligned`, not excluded. Reasons
 quote detected technology signals and stated experience only; these labels are
 not probabilities or a claim that every requirement is met.
 
-## Scheduling and remaining coverage
+## Local email scheduling and remaining coverage
 
 The requested future cadence is **09:00 Asia/Kolkata daily**. No OS task, cron
 service, GitHub Actions workflow or cloud resource is created by this command.
@@ -399,13 +399,18 @@ when restoration succeeded; a hard runner timeout retains the previous state.
 The job has single-run concurrency and a 25-minute timeout. A second identical
 sync in every run must produce zero writes. Job check timestamps stay in SQLite;
 the site uses run metadata so unchanged job documents are not rewritten daily.
+Identity-token GET requests have two bounded retries for transient server errors;
+permission denials are not retried. Exhausted authentication failures remain
+visible failures, with collected history still persisted for the next run.
 
 The site's cloud Refresh control opens the private GitHub Actions page.
 Sign in to GitHub and choose **Run workflow**; the site cannot anonymously
 dispatch Actions or wake a PC. No GitHub token is embedded in the site.
 The old PC email automation is deliberately left unchanged until explicitly
 disabled by its owner. Running both collectors can duplicate work and make the
-PC's history diverge from the cloud history.
+PC's history diverge from the cloud history. Both can also update the site from
+different snapshots, including first-discovery dates; choose one authoritative
+refresh schedule rather than leaving both enabled indefinitely.
 
 GitHub Free private-repository Actions has a shared monthly included-minute
 budget. A 25-minute daily cap is at most 775 minutes for 31 scheduled runs,

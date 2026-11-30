@@ -1,9 +1,11 @@
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 from job_tracker.models import Job, Coverage
 from job_tracker.store import Store, StateError
-from job_tracker.site_sync import sync, document_id
+from job_tracker.site_sync import Firestore, sync, document_id
 from job_tracker.__main__ import daily_sinks, main
 
 
@@ -16,6 +18,51 @@ class Remote:
         return self.data.get(collection, {}).get(identifier)
     def put(self, collection, identifier, data):
         self.data.setdefault(collection, {})[identifier] = data
+
+
+class AuthRefreshTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            from google.auth.exceptions import RefreshError
+            from google.auth.transport.requests import Request
+        except ImportError:
+            self.skipTest("Optional site authentication dependencies are not installed")
+        self.responses, self.calls = [], 0
+        owner = self
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                owner.calls += 1
+                self.send_response(owner.responses.pop(0))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+            def log_message(self, *args):
+                pass
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        url = "http://127.0.0.1:{}/identity".format(self.server.server_port)
+        class Credentials:
+            def refresh(self, request):
+                if request(url=url).status != 200:
+                    raise RefreshError("Identity token request denied")
+        self.remote = Firestore.__new__(Firestore)
+        self.remote.credentials = Credentials()
+    def test_transient_identity_endpoint_failure_retries_without_rescraping(self):
+        self.responses = [503, 200]
+        self.remote._refresh_credentials()
+        self.assertEqual(self.calls, 2)
+    def test_identity_permission_denial_is_not_retried(self):
+        self.responses = [403]
+        with self.assertRaises(StateError):
+            self.remote._refresh_credentials()
+        self.assertEqual(self.calls, 1)
+    def test_repeated_identity_endpoint_failure_is_bounded_and_visible(self):
+        self.responses = [503, 503, 503]
+        with patch("urllib3.util.retry.time.sleep"), self.assertRaises(StateError):
+            self.remote._refresh_credentials()
+        self.assertEqual(self.calls, 3)
 
 
 class SyncTests(unittest.TestCase):

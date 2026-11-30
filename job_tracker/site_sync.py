@@ -69,28 +69,40 @@ class Firestore:
             origin = "https://firestore.googleapis.com"
             try:
                 import google.auth
-                from google.auth.transport.requests import Request as AuthRequest
                 self.credentials, credential_project = google.auth.default(
                     scopes=["https://www.googleapis.com/auth/datastore"])
                 if credential_project and credential_project != project:
                     raise StateError("Credential project does not match configured tracker project")
-                self.credentials.refresh(AuthRequest())
+                self._refresh_credentials()
             except ImportError as exc:
                 raise StateError("Install requirements-site.txt for authenticated site sync") from exc
             except google.auth.exceptions.GoogleAuthError as exc:
                 raise StateError("Firebase admin authentication failed: " + str(exc)) from exc
         self.base = origin + "/v1/projects/{}/databases/(default)/documents".format(quote(project, safe=""))
 
+    def _refresh_credentials(self):
+        from google.auth.transport.requests import Request as AuthRequest
+        from google.auth.exceptions import GoogleAuthError
+        from requests import Session
+        from requests.adapters import HTTPAdapter
+        from urllib3.util.retry import Retry
+        try:
+            with Session() as session:
+                # GitHub's identity-token endpoint can transiently return 5xx after a long scrape.
+                adapter = HTTPAdapter(max_retries=Retry(
+                    total=2, backoff_factor=1, allowed_methods=frozenset(["GET"]),
+                    status_forcelist=(500, 502, 503, 504)))
+                session.mount("https://", adapter)
+                session.mount("http://", adapter)
+                self.credentials.refresh(AuthRequest(session=session))
+        except GoogleAuthError as exc:
+            raise StateError("Firebase authentication refresh failed: " + str(exc)) from exc
+
     def request(self, method, suffix, body=None):
         headers = {"Content-Type": "application/json"}
         if self.credentials:
             if not self.credentials.valid:
-                from google.auth.transport.requests import Request as AuthRequest
-                from google.auth.exceptions import GoogleAuthError
-                try:
-                    self.credentials.refresh(AuthRequest())
-                except GoogleAuthError as exc:
-                    raise StateError("Firebase authentication refresh failed: " + str(exc)) from exc
+                self._refresh_credentials()
             headers["Authorization"] = "Bearer " + self.credentials.token
         elif os.getenv("FIRESTORE_EMULATOR_HOST"):
             headers["Authorization"] = "Bearer owner"
