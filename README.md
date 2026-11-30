@@ -163,6 +163,10 @@ Internships, graduates, SDE1/entry-level, explicit Engineer III or higher withou
 verified equivalence, staff/principal/lead, architects and management remain
 excluded, as do hardware/ASIC/firmware/embedded, research scientist, QA-only and
 data-science-only specialties. Required minimums above four years are excluded.
+An otherwise generic software title is also excluded when the posting explicitly
+seeks an embedded/firmware specialist, requires embedded development experience,
+or assigns firmware development/silicon-verification duties. Preferred-only
+specialties and incidental collaboration with hardware teams do not trigger this.
 Otherwise relevant titles without stated experience, including senior titles,
 go in a separate **needs-review** tier, never the email outbox. India, explicit
 full-time employment and live application verification are still mandatory.
@@ -188,6 +192,10 @@ or a redirect to a generic listing is insufficient. Application verification
 errors make coverage incomplete. Unknown experience, posting/update date,
 work arrangement, or description remain unavailable; discovery timestamps are
 never substituted for posting dates.
+Hidden portal configuration, templates and localization dictionaries are not
+visible closure evidence; actual visible closure messages still disqualify a job.
+Eightfold's ATS ID and public virtual position ID are distinct, explicitly
+correlated by its API rather than guessed from the URL.
 
 ## Persistence and digest
 
@@ -210,6 +218,11 @@ Pending digests are rebuilt from current verified results on a subsequent run,
 so stale or newly ineligible jobs are not silently retained. Pending and
 definitely-rejected jobs may retry after revalidation; accepted or uncertain
 deliveries remain reserved.
+An eligibility-only rebuild can filter a previously verified source snapshot
+without inventing new checks: original discovery/check timestamps, source
+coverage and delivery reservations are preserved. It cannot retry failed sends
+without a new source run. The `claim` command still refreshes all companies
+before any mail handoff.
 
 Generated, Git-ignored outputs:
 

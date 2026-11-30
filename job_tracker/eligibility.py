@@ -52,13 +52,20 @@ def potential_role(title):
         and not EXCLUDED.search(masked) and not SPECIALTY.search(title))
 
 
+def without_preferred(description):
+    parts = re.split(r"\b(?:preferred|desired|bonus)\s+(?:qualifications|requirements|skills|experience)\b"
+                     r"|\bnice[- ]to[- ]have\b", description, maxsplit=1, flags=re.I)
+    if len(parts) == 1:
+        return description
+    mandatory = re.search(r"\b(?:principal duties and responsibilities|key responsibilities|"
+                          r"(?:minimum|basic|required) qualifications)\b", parts[1], re.I)
+    return parts[0] + (" " + without_preferred(parts[1][mandatory.start():]) if mandatory else "")
+
+
 def requirements(job):
     if job.required_qualifications is not None:
         return job.required_qualifications
-    # Prefer the employer's mandatory section over optional/preferred experience.
-    content = re.split(r"\b(?:preferred|desired|bonus)\s+(?:qualifications|requirements|skills|experience)\b"
-                       r"|\bnice[- ]to[- ]have\b",
-                       job.description, maxsplit=1, flags=re.I)[0]
+    content = without_preferred(job.description)
     heading = re.search(r"\b(?:basic|required|minimum)\s+(?:qualifications|requirements)\b", content, re.I)
     return content[heading.end():] if heading else content
 
@@ -89,10 +96,22 @@ def evaluate(job: Job, require_verified=True) -> bool:
         return reject("Not a software/backend/full-stack/platform engineering role")
     if OTHER_LEVEL.search(job.title) or (job.level and OTHER_LEVEL.search(job.level)):
         return reject("Explicit different level; no verified SDE2 mapping")
-    if re.search(r"\b(?:this role|this position|as an?)\b.{0,40}"
-                 r"\b(?:firmware|embedded software|asic design|rtl verification|hardware) engineer\b",
-                 job.description, re.I):
-        return reject("Unrelated hardware/embedded specialty")
+    primary = without_preferred(job.description)
+    designation = (
+        r"\b(?:as (?:an?|the)|we are (?:seeking|looking for|hiring)|"
+        r"this (?:role|position) (?:is|requires))\s+"
+        r"(?:(?:an?|experienced|passionate|skilled|senior|talented|motivated|and)\s+){0,8}"
+        r"(?:embedded(?:\s+(?:linux|software|systems)){0,2}|firmware|hardware|asic|rtl|"
+        r"qa|quality assurance|test automation)\s+(?:engineers?|developers?)\b")
+    duties = (
+        r"\b(?:develop(?:ment|ing)?|design(?:ing)?|implement(?:ing|ation)?)"
+        r"(?:\s+(?:and|of|a|the|low[- ]level|new|system|cpu|boot)){0,6}\s+firmware\b"
+        r"(?!\s+(?:tools?|infrastructure|frameworks?|services?))|"
+        r"\bexperience\s+(?:with|in|of)\s+embedded (?:software|linux|systems)\b"
+        r"(?!\s+(?:development\s*,?\s*)?or\b)|"
+        r"\b(?:performs?|conducts?|executes?)\b.{0,60}\b(?:pre[- ]|post[- ])?silicon verification\b")
+    if re.search(designation, primary, re.I) or re.search(duties, primary, re.I):
+        return reject("Explicit unrelated primary specialty or mandatory embedded experience")
     if job.country and job.country.upper() not in ("IN", "IND", "INDIA"):
         return reject("Explicit country is outside India")
     if not re.search(r"\bindia\b", job.location, re.I) and re.search(

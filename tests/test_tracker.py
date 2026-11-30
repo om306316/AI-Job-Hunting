@@ -99,6 +99,22 @@ class EligibilityTests(unittest.TestCase):
             self.assertFalse(evaluate(job(title=title)), title)
         candidate = job(description="3 years experience. Partner with hardware engineers to build backend APIs.")
         self.assertTrue(evaluate(candidate))
+        for description in (
+            "3 years experience. We are looking for an embedded software engineer to develop AI kernels.",
+            "3 years experience. We are seeking passionate and skilled Embedded Linux Software Developers.",
+            "3 years experience. Design and development of low level firmware for CPU bootstrapping.",
+            "3 years experience. Performs critical pre- and post-silicon verification.",
+            "3 years experience. Preferred Qualifications: C++. "
+            "Principal Duties and Responsibilities: Performs critical post-silicon verification.",
+        ):
+            self.assertFalse(evaluate(job(description=description)), description)
+        self.assertTrue(evaluate(job(description=
+            "3 years experience. Build backend services. Preferred Qualifications: "
+            "Experience with embedded software development.")))
+        self.assertTrue(evaluate(job(description=
+            "3 years experience. Experience with embedded software development or other C++ development.")))
+        self.assertTrue(evaluate(job(description=
+            "3 years experience. Develop firmware tools and backend infrastructure for partner teams.")))
 
     def test_fulltime_and_application_unknown_are_excluded(self):
         self.assertFalse(evaluate(job(employment=None, description="3 years of experience")))
@@ -634,6 +650,26 @@ class StoreTests(unittest.TestCase):
         review = json.loads((Path(self.temp.name) / "needs-review.json").read_text(encoding="utf-8"))
         self.assertEqual(len(review["jobs"]), 1)
         self.assertFalse(review["email_eligible"])
+
+    def test_reclassification_preserves_source_observation_time_and_history(self):
+        candidate = job(description="3 years experience. We are looking for an embedded software engineer.")
+        run = self.store.start_run()
+        self.store.save_run(run, [coverage([candidate])])
+        before = tuple(self.store.db.execute(
+            "SELECT first_discovered,last_checked FROM jobs").fetchone())
+        self.assertIsNone(self.store.reclassify_latest())
+        self.assertEqual(tuple(self.store.db.execute(
+            "SELECT first_discovered,last_checked FROM jobs").fetchone()), before)
+        self.assertEqual(self.store.db.execute("SELECT COUNT(*) FROM runs").fetchone()[0], 1)
+        self.assertEqual(self.store.db.execute("SELECT eligible FROM coverage").fetchone()[0], 0)
+
+    def test_reclassification_does_not_retry_failed_delivery_without_new_source_run(self):
+        identifier = self.save([job()])
+        self.store.claim(identifier)
+        self.store.resolve(identifier, "not-accepted")
+        self.assertIsNone(self.store.reclassify_latest())
+        self.assertEqual(self.store.db.execute("SELECT status FROM outbox WHERE id=?",
+                                               (identifier,)).fetchone()[0], "failed")
 
     def test_uncertain_sends_not_retried_and_not_marked_sent(self):
         identifier = self.save([job()])

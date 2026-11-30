@@ -6,7 +6,8 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .digest import render
-from .models import now
+from .eligibility import evaluate
+from .models import Coverage, Job, now
 
 
 class StateError(RuntimeError):
@@ -110,12 +111,22 @@ class Store:
             self.db.execute("INSERT INTO runs VALUES (?,?,NULL,'running')", (identifier, now()))
         return identifier
 
-    def save_run(self, identifier, coverages):
+    def save_run(self, identifier, coverages, _reclassification=False):
         timestamp = now()
+        if _reclassification:
+            row = self.db.execute("SELECT finished FROM runs WHERE id=?", (identifier,)).fetchone()
+            if not row or not row["finished"]:
+                raise StateError("Only a finished source snapshot can be reclassified")
+            timestamp = row["finished"]
         current = []
         with self.db:
             for coverage in coverages:
-                self.db.execute("""INSERT INTO coverage
+                if _reclassification:
+                    self.db.execute("""UPDATE coverage SET eligible=?,needs_review=?
+                                       WHERE run_id=? AND company=?""",
+                                    (coverage.eligible, coverage.needs_review, identifier, coverage.company))
+                else:
+                    self.db.execute("""INSERT INTO coverage
                                 (run_id,company,status,source,seen,eligible,errors,failure_kind,needs_review,scope)
                                 VALUES (?,?,?,?,?,?,?,?,?,?)""",
                                 (identifier, coverage.company, coverage.status, coverage.source,
@@ -140,7 +151,7 @@ class Store:
                                     (job.company, job.job_id, job.url))
                     if eligible:
                         current.append(job)
-                if coverage.status == "complete" and coverage.scope == "full_inventory":
+                if not _reclassification and coverage.status == "complete" and coverage.scope == "full_inventory":
                     for row in self.db.execute("SELECT job_id FROM jobs WHERE company=?",
                                                (coverage.company,)).fetchall():
                         if row["job_id"] not in seen:
@@ -152,7 +163,9 @@ class Store:
                              else "incomplete", timestamp, identifier))
             # Pending/definitely-rejected digests can be rebuilt. Accepted/uncertain
             # membership is never silently made eligible for resend.
-            reusable = self.db.execute("SELECT id FROM outbox WHERE status IN ('pending','failed')").fetchall()
+            reusable = self.db.execute(
+                "SELECT id FROM outbox WHERE status='pending'" if _reclassification else
+                "SELECT id FROM outbox WHERE status IN ('pending','failed')").fetchall()
             for row in reusable:
                 self._set_state(row["id"], "superseded")
             available = []
@@ -173,7 +186,8 @@ class Store:
                      "failure_kind": c.failure_kind, "needs_review": c.needs_review,
                      "scope": c.scope} for c in coverages]
                 self.db.execute("INSERT INTO outbox VALUES (?,?, 'pending',?,NULL,NULL)",
-                                (digest_id, timestamp, json.dumps(payload, ensure_ascii=False)))
+                                (digest_id, now() if _reclassification else timestamp,
+                                 json.dumps(payload, ensure_ascii=False)))
                 for job in available:
                     self.db.execute("INSERT INTO outbox_jobs VALUES (?,?,?)",
                                     (digest_id, job.company, job.job_id))
@@ -181,6 +195,26 @@ class Store:
                                     (job.company, job.job_id))
                 return digest_id
         return None
+
+    def reclassify_latest(self):
+        run = self.db.execute("SELECT id,finished FROM runs ORDER BY started DESC LIMIT 1").fetchone()
+        if not run or not run["finished"]:
+            raise StateError("A finished source snapshot is required")
+        coverages = []
+        for row in self.db.execute("SELECT * FROM coverage WHERE run_id=?", (run["id"],)):
+            jobs = [Job(**json.loads(item["data"])) for item in self.db.execute(
+                "SELECT data FROM jobs WHERE company=? AND last_checked=? AND active=1",
+                (row["company"], run["finished"]))]
+            confirmed, review = 0, 0
+            for job in jobs:
+                if evaluate(job):
+                    confirmed += 1
+                elif job.verified and job.tier == "needs_review":
+                    review += 1
+            coverages.append(Coverage(row["company"], row["status"], row["source"], row["seen"],
+                                      confirmed, json.loads(row["errors"]), jobs, row["failure_kind"],
+                                      review, row["scope"]))
+        return self.save_run(run["id"], coverages, _reclassification=True)
 
     def _set_state(self, identifier, state, receipt=None, error=None):
         self.db.execute("UPDATE outbox SET status=?,receipt=?,error=? WHERE id=?",
