@@ -413,11 +413,31 @@ different snapshots, including first-discovery dates; choose one authoritative
 refresh schedule rather than leaving both enabled indefinitely.
 
 GitHub Free private-repository Actions has a shared monthly included-minute
-budget. A 25-minute daily cap is at most 775 minutes for 31 scheduled runs,
-excluding retries/manual runs and other workflows; check current account usage.
+budget. A 25-minute daily job budget is 775 minutes for 31 scheduled runs,
+before rounding/cleanup, retries/manual runs and other workflows; check current account usage.
 Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
+
+Cloud verification on **2026-12-01 (IST)** completed two successful manual runs:
+[initial migration](https://github.com/om306316/AI-Job-Hunting/actions/runs/46496780486)
+in 14m27s, and
+[repeat refresh](https://github.com/om306316/AI-Job-Hunting/actions/runs/46501877295)
+in 7m12s. The latter rounds to 8 runner minutes, or **248 minutes for 31 daily
+runs** at that observed duration, against the account's shared 2,000 included
+minutes. This is a projection, not a reservation or latency guarantee.
+An intervening identity-endpoint timeout failed visibly while still persisting
+the collected database; bounded authentication retries were added and tested.
+
+Coverage was **18 complete / 21 incomplete / 5 failed** initially and **16 / 20 /
+8** on the repeat, versus the PC's **22 / 19 / 3**. Cloud Workday rate limits
+reduced coverage; comprehensive parity is not claimed. The repeat retained all
+80 previously verified jobs belonging to incomplete/failed portals. Production
+has **327 known-open jobs**, including retained history, rather than only the
+255 confirmed matches observed in that particular source run. All 322 notified
+IDs and baseline memberships survived. The repeat wrote three genuinely new
+job documents and one run-metadata document; no unchanged job was rewritten,
+and its identical follow-up sync made **zero writes**.
 
 Hosting: https://opening-room-om306316.web.app/ (dedicated project
 `opening-room-om306316`, standard free-tier Firestore in `asia-south1`).
