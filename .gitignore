@@ -2,3 +2,14 @@
 __pycache__/
 *.pyc
 .tracker/
+.env
+.env.*
+!.env.example
+site/node_modules/
+site/dist/
+site/test-results/
+site/playwright-report/
+site/*debug.log
+site/.firebase/
+site/public/config.json
+site/tsconfig.tsbuildinfo

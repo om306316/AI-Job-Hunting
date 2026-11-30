@@ -1,0 +1,47 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function owner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.firebase.sign_in_provider == 'google.com'
+        && request.auth.token.email == get(/databases/$(database)/documents/privateConfig/owner).data.email;
+    }
+    match /trackerJobs/{job} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /trackerMeta/{doc} {
+      allow read: if owner();
+      allow write: if false;
+    }
+    match /applications/{job} {
+      allow read: if owner();
+      allow create, update: if owner()
+        && exists(/databases/$(database)/documents/trackerJobs/$(job))
+        && request.resource.data.keys().hasOnly(['applied', 'appliedAt', 'rejectionReceived', 'rejectedAt'])
+        && request.resource.data.keys().hasAll(['applied', 'appliedAt', 'rejectionReceived', 'rejectedAt'])
+        && request.resource.data.applied is bool
+        && request.resource.data.rejectionReceived is bool
+        && (request.resource.data.applied
+          ? (request.resource.data.appliedAt == request.time
+             || (resource != null && resource.data.applied
+                 && request.resource.data.appliedAt == resource.data.appliedAt))
+          : request.resource.data.appliedAt == null)
+        && (request.resource.data.rejectionReceived
+          ? (request.resource.data.applied && (request.resource.data.rejectedAt == request.time
+             || (resource != null && resource.data.rejectionReceived
+                 && request.resource.data.rejectedAt == resource.data.rejectedAt)))
+          : request.resource.data.rejectedAt == null);
+      allow delete: if false;
+    }
+    match /refreshRequests/current {
+      allow read: if owner();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['requestedAt'])
+        && request.resource.data.requestedAt == request.time;
+      allow delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
+  }
+}

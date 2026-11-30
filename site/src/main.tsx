@@ -1,0 +1,218 @@
+import React, { useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup, signOut, type User } from "firebase/auth";
+import { collection, doc, onSnapshot, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
+import { connect, type Connection } from "./firebase";
+import "./style.css";
+
+type Job = {
+  id: string; company: string; jobId: string; title: string; applyUrl: string;
+  location: string; experience: string; posted: string; arrangement: string;
+  description: string; fit: "strong" | "aligned"; fitReasons: string[];
+  fitScore: number; skills: string[]; foundOn: string; baseline: boolean; closed: boolean;
+};
+type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null };
+type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string };
+const emptyApplication = (): Application => ({ applied: false, appliedAt: null, rejectionReceived: false, rejectedAt: null });
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+function formatTime(value?: string | Timestamp | null) {
+  if (!value) return "Unavailable";
+  const date = typeof value === "string" ? new Date(value) : value.toDate();
+  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(date) + " IST";
+}
+function Counter({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  const prior = useRef(value);
+  useEffect(() => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setShown(value); return; }
+    let frame = 0;
+    const from = prior.current, start = performance.now();
+    const tick = (now: number) => {
+      const p = Math.min(1, (now - start) / 400);
+      setShown(Math.round(from + (value - from) * (1 - (1 - p) ** 3)));
+      if (p < 1) frame = requestAnimationFrame(tick);
+      else prior.current = value;
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [value]);
+  return <>{shown}</>;
+}
+function App() {
+  const [connection, setConnection] = useState<Connection>();
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [applications, setApplications] = useState<Record<string, Application>>({});
+  const [meta, setMeta] = useState<Meta>({});
+  const [requested, setRequested] = useState<Timestamp | null>(null);
+  const [tab, setTab] = useState<"jobs" | "applied">("jobs");
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [pending, setPending] = useState<Set<string>>(new Set());
+  const [leaving, setLeaving] = useState<Set<string>>(new Set());
+  const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> }>();
+  const [day, setDay] = useState(today);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.key === "/" && !(event.target instanceof HTMLInputElement)
+          && !(event.target instanceof HTMLTextAreaElement)) {
+        event.preventDefault(); searchInput.current?.focus();
+      }
+    };
+    addEventListener("keydown", shortcut);
+    return () => removeEventListener("keydown", shortcut);
+  }, []);
+  useEffect(() => {
+    const timer = setInterval(() => setDay(today()), 60_000);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    let stop: (() => void) | undefined, disposed = false;
+    connect().then(c => {
+      if (disposed) return;
+      setConnection(c);
+      stop = onAuthStateChanged(c.auth, value => { setUser(value); setAuthReady(true); });
+    }).catch(e => { setError(String(e.message)); setAuthReady(true); });
+    return () => { disposed = true; stop?.(); };
+  }, []);
+  useEffect(() => {
+    setJobs([]); setApplications({}); setMeta({}); setError(""); setLoading(true);
+    if (!user || !connection) return;
+    let jobsReady = false, applicationsReady = false;
+    const ready = () => setLoading(!(jobsReady && applicationsReady));
+    const failed = (e: Error) => { setError("Workspace access failed. Only the approved Google account can open this tracker. " + e.message); setLoading(false); };
+    const stops = [
+      onSnapshot(collection(connection.db, "trackerJobs"), snapshot => {
+        setJobs(snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job)); jobsReady = true; ready();
+      }, failed),
+      onSnapshot(collection(connection.db, "applications"), snapshot => {
+        setApplications(Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]))); applicationsReady = true; ready();
+      }, failed),
+      onSnapshot(doc(connection.db, "trackerMeta", "status"), snapshot => setMeta(snapshot.data() || {}), failed),
+      onSnapshot(doc(connection.db, "refreshRequests", "current"), snapshot => setRequested(snapshot.data()?.requestedAt || null), failed),
+    ];
+    return () => stops.forEach(stop => stop());
+  }, [connection, user]);
+  async function login() {
+    if (!connection) return;
+    setError("");
+    try {
+      if (connection.emulator) {
+        const credential = GoogleAuthProvider.credential(JSON.stringify({ sub: "local-owner", email: "owner@example.com", email_verified: true }));
+        await signInWithCredential(connection.auth, credential);
+      } else await signInWithPopup(connection.auth, new GoogleAuthProvider());
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function update(job: Job, applied: boolean) {
+    if (!connection || pending.has(job.id)) return;
+    const previous = applications[job.id] || emptyApplication();
+    setPending(s => new Set(s).add(job.id));
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setLeaving(s => new Set(s).add(job.id));
+    try {
+      await new Promise(resolve => setTimeout(resolve, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160));
+      await setDoc(doc(connection.db, "applications", job.id), {
+        applied, appliedAt: applied ? serverTimestamp() : null, rejectionReceived: false, rejectedAt: null,
+      });
+      setToast({ text: applied ? "Moved to Applied. Nice next move." : "Moved back to your openings.", undo: async () => {
+        // Server timestamps cannot be forged when restoring a newly applied row.
+        await setDoc(doc(connection.db, "applications", job.id), previous.applied
+          ? { ...previous, appliedAt: serverTimestamp(), rejectedAt: previous.rejectionReceived ? serverTimestamp() : null }
+          : emptyApplication());
+        setToast({ text: "Change undone." });
+      } });
+    } catch (e) { setError("Could not save application status: " + (e as Error).message); }
+    finally {
+      setPending(s => { const next = new Set(s); next.delete(job.id); return next; });
+      setLeaving(s => { const next = new Set(s); next.delete(job.id); return next; });
+    }
+  }
+  async function rejection(job: Job) {
+    if (!connection || pending.has(job.id)) return;
+    setPending(s => new Set(s).add(job.id));
+    const previous = applications[job.id];
+    try {
+      await setDoc(doc(connection.db, "applications", job.id), {
+        ...previous, rejectionReceived: !previous.rejectionReceived,
+        rejectedAt: previous.rejectionReceived ? null : serverTimestamp(),
+      });
+    } catch (e) { setError("Could not save rejection status: " + (e as Error).message); }
+    finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
+  }
+  async function refresh() {
+    if (!connection) return;
+    try { await setDoc(doc(connection.db, "refreshRequests", "current"), { requestedAt: serverTimestamp() }); }
+    catch (e) { setError("Could not request refresh: " + (e as Error).message); }
+  }
+  function theme() {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next; localStorage.setItem("opening-theme", next);
+  }
+  const open = jobs.filter(j => !j.closed && !applications[j.id]?.applied);
+  const applied = jobs.filter(j => applications[j.id]?.applied);
+  const isNew = (j: Job) => j.foundOn === day && !j.baseline;
+  const matches = (j: Job) => `${j.title} ${j.company} ${j.location} ${j.skills.join(" ")}`.toLowerCase().includes(search.toLowerCase());
+  const sort = (a: Job, b: Job) => Number(b.fit === "strong") - Number(a.fit === "strong") || b.fitScore - a.fitScore || a.company.localeCompare(b.company);
+  const sections: [string, Job[], string][] = tab === "applied"
+    ? [["Applied", applied.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.seconds || 0) - (applications[a.id]?.appliedAt?.seconds || 0)), "Your next chapters are in motion."]]
+    : [
+      ["New openings for today", open.filter(j => isNew(j) && matches(j)).sort(sort), "Freshly discovered, never repeated below."],
+      ["Strong fits", open.filter(j => !isNew(j) && j.fit === "strong" && matches(j)).sort(sort), "A small shortlist. Strong overlap with your core stack."],
+      ["Other openings aligning", open.filter(j => !isNew(j) && j.fit !== "strong" && matches(j)).sort(sort), "Worth exploring. Your next move might surprise you."],
+    ];
+  const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
+  return <div className="shell">
+    <header className="topbar"><a className="brand" href="/"><span className="brand-mark">o<span>r</span></span>opening room<span className="brand-note">A LITTLE CLOSER.</span></a>
+      <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme">◐</button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
+    </header>
+    {!user ? <main className="sign-in">
+      <span className="eyebrow"><span className="dot"/> YOUR NEXT CHAPTER</span>
+      <h1>Good work deserves<br/><span>a great next move.</span></h1>
+      <p>Your openings. Your shortlist. Your progress.<br/>One quiet space to bring it all together.</p>
+      <button className="primary" disabled={!connection || !authReady} onClick={login}><span>G</span> Continue with Google <span>↗</span></button>
+      <small>Private by design. Only your approved account gets in.</small>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="sign-in-decoration"><span>01 / DISCOVER</span><span>02 / APPLY</span><span>03 / YOUR NEXT MOVE</span></div>
+    </main> : <main>
+      <section className="hero"><div><span className="eyebrow"><span className="dot"/> THE SEARCH, A LITTLE MORE INTENTIONAL</span>
+        <h1>Your next move<br/><span>starts here.</span></h1><p>Less searching. More possibilities that feel like you.</p></div>
+        <div className="hero-aside"><span className="today-label">{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date())}</span>
+          <button className="primary" onClick={refresh} disabled={!!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>
+          <span className="sync-state" role="status">{meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.lastRefreshed ? "Last refreshed " + formatTime(meta.lastRefreshed) : "Waiting for the first tracker sync"}</span></div>
+      </section>
+      <section className="stats" aria-label="Your search at a glance">
+        <div><span>OPEN POSSIBILITIES</span><strong><Counter value={open.length}/><i>↗</i></strong><small>Verified. In India. Ready for you.</small></div>
+        <div><span>NEW TODAY</span><strong className="accent"><Counter value={open.filter(isNew).length}/><i>✦</i></strong><small>A fresh start for your shortlist.</small></div>
+        <div><span>APPLICATIONS SENT</span><strong key={applied.length} className="bump"><Counter value={applied.length}/><i>↗</i></strong><small>Every application is a step forward.</small></div>
+      </section>
+      <div className="workspace-bar"><nav className="tabs" aria-label="Job views">
+        <button className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
+        <button className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{applied.length}</span></button>
+      </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
+      {error && <div className="error" role="alert">{error}<button className="quiet" onClick={() => setError("")}>Dismiss</button></div>}
+      {loading ? <div className="skeletons" aria-label="Loading openings">{[1,2,3].map(n => <div key={n}/>)}</div> :
+        <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
+          <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
+          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{search ? "No matches for this search." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
+          <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
+            {rows.map((job, index) => {
+              const application = applications[job.id];
+              return <article role="row" data-job-id={job.jobId} key={job.id} className={`job-row ${tab === "applied" ? "applied-grid" : ""} ${application?.rejectionReceived ? "rejected" : ""} ${leaving.has(job.id) ? "leaving" : ""}`} style={{ "--row-delay": `${index * 28}ms`, animation: index < 8 ? undefined : "none" } as React.CSSProperties}>
+                <div className="opportunity" role="cell"><div className="company-line"><span className="company-logo">{job.company.slice(0,1)}</span><span>{job.company}</span><span tabIndex={0} className={"fit " + job.fit} aria-label={job.fit + ": " + job.fitReasons.join("; ")} title={job.fitReasons.join("\n")}>{job.fit === "strong" ? "✦ Strong fit" : "Aligned"}</span>{job.closed && <span className="closed">Closed</span>}</div>
+                  <a className="job-title" href={/^https:\/\//.test(job.applyUrl) ? job.applyUrl : undefined} target="_blank" rel="noopener noreferrer">{job.title}<span>↗</span></a>
+                  <p className="job-description">{job.description}</p><div className="chips">{job.skills.slice(0,3).map(skill => <span key={skill}>{skill}</span>)}<span className="job-id">#{job.jobId}</span></div></div>
+                <div className="location" role="cell"><strong>{job.location}</strong><span>{job.arrangement}</span><p title={job.experience}>{job.experience}</p></div>
+                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong><button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button>{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><strong>{job.baseline ? "Your existing list" : job.foundOn}</strong><span>Posted {job.posted}</span></>}</div>
+                <div className="status-cell" role="cell"><label className="status-select"><select aria-label={`Application status for ${job.jobId}`} value={application?.applied ? "applied" : "not-applied"} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "applied")}><option value="not-applied">Not applied</option><option value="applied">Applied</option></select><span>⌄</span></label></div>
+              </article>;
+            })}
+          </div>}
+        </section>)}</div>}
+      <footer><span><span className="dot"/> Official sources. Thoughtful matches.</span><details><summary>{meta.complete ?? 0} of {meta.companies ?? 44} portals complete</summary><p>{meta.limitations?.join(" · ") || "Coverage details will appear after sync."}</p><p>Incomplete coverage never means no openings. Last refreshed times use India Standard Time.</p></details></footer>
+    </main>}
+    {toast && <div className="toast" role="status"><span>✓</span>{toast.text}{toast.undo && <button onClick={() => toast.undo!().catch(e => setError("Could not undo: " + e.message))}>Undo</button>}<button aria-label="Dismiss notification" onClick={() => setToast(undefined)}>×</button></div>}
+  </div>;
+}
+createRoot(document.getElementById("root")!).render(<App/>);

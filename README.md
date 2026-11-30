@@ -364,3 +364,112 @@ The scheduled session should invoke `python -m job_tracker daily` from this
 worktree with the same local configuration and state, not send a separate email
 itself. Blocked/incomplete portals still need adapter improvements; their
 coverage note must not be interpreted as no jobs.
+
+## Opening Room website (Firebase Spark)
+
+The dark-first, responsive React site in `site` uses Firebase Google sign-in,
+Firestore listeners and Firebase Hosting. Nothing runs in a paid cloud service.
+Only the Google account configured in the admin-only `privateConfig/owner`
+document may read jobs/history. Rules additionally require verified email and
+the Google sign-in provider. Other signed-in accounts and unauthenticated
+visitors cannot read the data. The site and Hosting responses specify noindex.
+Firebase web config is public project configuration, not an admin credential.
+
+The Jobs tab has exactly three disjoint sections: **New openings for today**,
+**Strong fits**, **Other openings aligning**. New means first discovered on the
+current Asia/Kolkata calendar day, excluding the existing emailed baseline.
+The baseline is the membership of the earliest accepted digest, not a stale CSV
+and not every job seen on the first day. Current confirmed, active jobs seed the
+site; missing roles on incomplete/failed sources are preserved. An absent role
+is closed only by complete inventory enumeration; applied rows remain accessible
+with their closed badge. Refresh is additive/idempotent and never deletes history.
+
+The application dropdown writes a server-side timestamp and moves the row to
+Applied. The rejection toggle is reversible, with its own server timestamp and
+distinct styling. All dates/times are displayed in Asia/Kolkata. A toast offers
+Undo after application-status changes. Motion is limited to opacity/transforms,
+initial row animation is capped, and reduced-motion preferences disable it.
+Search, status selects and tabs support the keyboard; `/` focuses search.
+
+### Configure and deploy a dedicated free project
+
+Use a **new Firebase Spark project**, not an existing app's database/ruleset.
+Do not enable billing. Create the default Firestore database, enable Google
+sign-in in Authentication and register a Web app. Copy its public config to
+`site\public\config.json` using `config.example.json` as the shape. Enable the
+Hosting domain in Authentication's authorized domains. Keep admin credentials
+outside the repository and refer to them through `GOOGLE_APPLICATION_CREDENTIALS`.
+Grant the sync identity only the required Firestore data permissions; do not
+give the browser admin credentials or expose them through `VITE_*` variables.
+
+Put `{"project_id":"YOUR_PROJECT","owner_email":"YOUR_GOOGLE_EMAIL"}` in private
+`.tracker\site-config.json`, or set `JOB_TRACKER_FIREBASE_PROJECT` and
+`JOB_TRACKER_OWNER_EMAIL`. The first sync seeds the admin-only owner allowlist.
+
+```powershell
+python -m pip install -r requirements-site.txt
+$env:GOOGLE_APPLICATION_CREDENTIALS = 'C:\Private\tracker-service-account.json'
+python -m job_tracker sync --dry-run
+python -m job_tracker sync
+Set-Location site
+npm ci
+npm run build
+npx firebase deploy --project YOUR_PROJECT --only firestore:rules,hosting
+```
+
+`sync` pushes the persisted snapshot; it does not fetch portals or send mail.
+Deterministic SHA-256 company/ID document keys avoid duplicates. It compares
+remote documents before writing, so syncing the same snapshot twice makes no
+additional writes. Tracker-owned records are in `trackerJobs`/`trackerMeta`;
+user-owned application records are separate in `applications`. Sync never writes
+or deletes `applications`. Firestore rules deny browser writes to tracker data
+and enforce an exact application-field shape, real job reference and server
+timestamps. Keep using the same SQLite database to retain discovery/baseline dates.
+
+`python -m job_tracker daily` now performs **one full source refresh**, then
+independently attempts site sync and Outlook delivery. stdout reports `sinks.site`
+and `sinks.email`; stderr names each failure. Exit `1` means at least one sink
+or operation failed, `2` means sources are incomplete/failed but sinks did not
+fail, and `0` means both sinks and source coverage completed. A site/auth failure
+does not stop email; an email failure does not stop site sync. `--dry-run`
+performs no site writes or sends. Until site config/admin credentials exist,
+the site sink reports its setup error explicitly while email still runs.
+
+### Optional PC refresh worker
+
+```powershell
+python -m job_tracker worker
+python -m job_tracker worker --once
+```
+
+This is a foreground command, not an installed service or schedule. The site
+Refresh button writes only a timestamp request, never a shell command. The worker
+polls at most once per minute by default, refreshes all companies, then syncs
+without sending email. It retains source coverage failures for subsequent runs.
+Without a running worker, the site honestly shows "Waiting for the tracker on
+your PC"; it cannot wake a sleeping/offline machine. The existing native morning
+automation can continue calling `daily`. A local worker has no automatic startup.
+Default polling reads two small documents per minute; full sync reads the job
+collection and writes only changed records. Monitor Spark's free quotas.
+
+### Local verification
+
+Install Java 21+ locally for Firestore emulation; set `JAVA_HOME`/`PATH` for the
+test process. No production project or real email is used by emulator tests.
+
+```powershell
+python -m unittest discover -s tests -q
+Set-Location site
+npm ci
+npx playwright install chromium
+npm run build
+npm run test:emulators
+```
+
+The UI test uses the private `.tracker\site-seed.json` real-job snapshot exported
+from SQLite for previews; it never imports that data into a production project.
+It checks section membership, status/Undo, rejection persistence, mobile layout,
+dark default under a light OS preference, reduced motion and waiting-for-PC
+status. Rules tests deny unauthenticated/non-owner reads and tracker-field writes.
+Screenshots are saved to `.tracker\screenshots`, outside Git. Tests require local
+ports 5173/8080/9099 to be free and stop their helpers afterward.

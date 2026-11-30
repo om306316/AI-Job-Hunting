@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -77,11 +78,31 @@ def execute_run(store, args):
             "needs_review": sum(c.needs_review for c in coverages), "pending_digest": digest_id}
 
 
+def daily_sinks(store, config, dry_run):
+    from .delivery import deliver, reconcile
+    from .site_sync import sync
+    result = {}
+    for name in ("site", "email"):
+        try:
+            if name == "site":
+                result[name] = sync(store, dry_run=dry_run)
+            else:
+                if config is None:
+                    raise StateError("Email not configured: set local sender and recipient")
+                if not dry_run:
+                    reconcile(store)
+                result[name] = deliver(store, config, dry_run=dry_run)
+        except (StateError, OSError, ValueError, TypeError, KeyError) as exc:
+            result[name] = {"status": "failed", "error": str(exc)}
+            print("{} sink failed: {}".format(name, exc), file=sys.stderr)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Official-source India software job tracker.")
     parser.add_argument("--state-dir", default=".tracker", help="Persistent local state directory")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("run", "claim", "daily"):
+    for name in ("run", "claim", "daily", "worker"):
         command = commands.add_parser(name)
         command.add_argument("--workers", type=int, default=6)
         command.add_argument("--timeout", type=int, default=20)
@@ -89,6 +110,11 @@ def main(argv=None):
                              help="Generic portal safety bound; reaching it is incomplete coverage")
         if name == "daily":
             command.add_argument("--dry-run", action="store_true", help="Refresh all sources but never send")
+        if name == "worker":
+            command.add_argument("--once", action="store_true", help="Process at most one queued refresh")
+            command.add_argument("--poll-seconds", type=int, default=60)
+    sync_parser = commands.add_parser("sync", help="Sync the persisted confirmed snapshot, never send email")
+    sync_parser.add_argument("--dry-run", action="store_true")
     commands.add_parser("status")
     commands.add_parser("export", help="Export pending digest, never send it")
     resolve = commands.add_parser("resolve", help="Record actual connector outcome, never send")
@@ -96,26 +122,53 @@ def main(argv=None):
     resolve.add_argument("--outcome", choices=("accepted", "not-accepted", "uncertain"), required=True)
     resolve.add_argument("--receipt", help="Actual provider receipt/reference; required for accepted")
     args = parser.parse_args(argv)
-    if args.command in ("run", "claim", "daily") and not (
+    if args.command in ("run", "claim", "daily", "worker") and not (
             1 <= args.workers <= 12 and args.timeout > 0 and args.max_pages > 0):
         parser.error("workers must be 1-12; timeout and max-pages must be positive")
+    if args.command == "worker" and args.poll_seconds < 30:
+        parser.error("worker polling must be at least 30 seconds to conserve free-plan reads")
     store = None
     try:
+        if args.command == "worker":
+            from .site_sync import Firestore, config, sync
+            remote = Firestore(config(args.state_dir))
+            while True:
+                request = remote.get("refreshRequests", "current") or {}
+                status = remote.get("trackerMeta", "status") or {}
+                token = request.get("requestedAt")
+                if token and token != status.get("lastRequest"):
+                    with run_lock(args.state_dir):
+                        store = Store(args.state_dir)
+                        store.recover()
+                        remote.put("trackerMeta", "status", dict(status, refreshState="running"))
+                        execute_run(store, args)
+                        print(json.dumps(sync(store, remote, request_token=token)))
+                        store.close()
+                        store = None
+                if args.once:
+                    return 0
+                time.sleep(args.poll_seconds)
         with run_lock(args.state_dir):
             store = Store(args.state_dir)
             store.recover()
             if args.command == "daily":
-                from .delivery import configuration, deliver, reconcile
-                config = configuration(store.directory)
+                from .delivery import configuration
+                try:
+                    config = configuration(store.directory)
+                except StateError:
+                    config = None
                 result = execute_run(store, args)
-                if not args.dry_run:
-                    reconcile(store)
-                result.update(deliver(store, config, dry_run=args.dry_run))
+                result["sinks"] = daily_sinks(store, config, args.dry_run)
                 export_pending(store)
                 atomic_write(store.directory / "latest-coverage.json",
                              json.dumps(store.status(), indent=2, ensure_ascii=False))
                 print(json.dumps(result, indent=2))
+                if any(sink.get("status") == "failed" for sink in result["sinks"].values()):
+                    return 1
                 return 2 if result["failed"] or result["incomplete"] else 0
+            if args.command == "sync":
+                from .site_sync import sync
+                print(json.dumps(sync(store, dry_run=args.dry_run), indent=2))
             if args.command == "run":
                 result = execute_run(store, args)
                 print(json.dumps(result, indent=2))

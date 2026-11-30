@@ -1,0 +1,70 @@
+import tempfile
+import unittest
+from unittest.mock import patch
+from job_tracker.models import Job, Coverage
+from job_tracker.store import Store, StateError
+from job_tracker.site_sync import sync, document_id
+from job_tracker.__main__ import daily_sinks
+
+
+class Remote:
+    def __init__(self):
+        self.data = {"applications": {"keep": {"applied": True}}}
+    def all(self, collection):
+        return dict(self.data.get(collection, {}))
+    def get(self, collection, identifier):
+        return self.data.get(collection, {}).get(identifier)
+    def put(self, collection, identifier, data):
+        self.data.setdefault(collection, {})[identifier] = data
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.store = Store(self.temp.name)
+        self.remote = Remote()
+    def tearDown(self):
+        self.store.close()
+        self.temp.cleanup()
+    def save(self, ids, status="complete"):
+        jobs = [Job("Example", i, "Software Engineer II", "https://example.com/"+i, "India",
+                    "3 years API software development", employment="Full-time",
+                    tier="confirmed", verified=True, minimum_experience=3) for i in ids]
+        run = self.store.start_run()
+        return self.store.save_run(run, [Coverage("Example", status, "official", len(jobs),
+                                                  len(jobs), jobs=jobs)])
+    def test_sync_idempotent_and_user_fields_never_touched(self):
+        self.save(["one"])
+        self.assertGreater(sync(self.store, self.remote)["writes"], 0)
+        self.assertEqual(sync(self.store, self.remote)["writes"], 0)
+        self.assertEqual(self.remote.data["applications"], {"keep": {"applied": True}})
+    def test_baseline_not_new_but_later_ids_are_new(self):
+        digest = self.save(["baseline"])
+        self.store.claim(digest); self.store.resolve(digest, "accepted", "verified receipt")
+        self.save(["baseline", "new"])
+        sync(self.store, self.remote)
+        docs = self.remote.data["trackerJobs"]
+        self.assertTrue(docs[document_id("Example", "baseline")]["baseline"])
+        self.assertFalse(docs[document_id("Example", "new")]["baseline"])
+    def test_only_complete_absence_closes_and_keeps_document(self):
+        self.save(["one"]); sync(self.store, self.remote)
+        for status in ("incomplete", "failed"):
+            self.save([], status); sync(self.store, self.remote)
+            self.assertFalse(self.remote.data["trackerJobs"][document_id("Example", "one")]["closed"])
+        self.save([]); sync(self.store, self.remote)
+        self.assertTrue(self.remote.data["trackerJobs"][document_id("Example", "one")]["closed"])
+        self.assertEqual(self.remote.data["applications"]["keep"], {"applied":True})
+    def test_sinks_are_independent(self):
+        with patch("job_tracker.site_sync.sync", side_effect=StateError("site offline")), \
+             patch("job_tracker.delivery.deliver", return_value={"delivery":"verified_sent"}) as mail, \
+             patch("job_tracker.delivery.reconcile"):
+            result = daily_sinks(self.store, {}, False)
+            mail.assert_called_once()
+            self.assertEqual(result["site"]["status"], "failed")
+            self.assertEqual(result["email"]["delivery"], "verified_sent")
+        with patch("job_tracker.site_sync.sync", return_value={"status":"synced"}), \
+             patch("job_tracker.delivery.deliver", side_effect=StateError("mail offline")), \
+             patch("job_tracker.delivery.reconcile"):
+            result = daily_sinks(self.store, {}, False)
+            self.assertEqual(result["site"]["status"], "synced")
+            self.assertEqual(result["email"]["status"], "failed")
