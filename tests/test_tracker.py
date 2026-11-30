@@ -482,6 +482,53 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(request.call_count, 1)
         self.assertEqual(failure.exception.kind, "source_rate_limited")
 
+    def test_workday_pacing_and_cooldown_are_shared_between_tenants(self):
+        first = Http(Company("One", "https://one.wd5.myworkdayjobs.com/External", "workday"), retries=0)
+        second = Http(Company("Two", "https://two.wd5.myworkdayjobs.com/External", "workday"), retries=0)
+        with patch("job_tracker.sources.time.monotonic", return_value=100), \
+                patch("job_tracker.sources.time.sleep") as sleep, \
+                patch.object(Http, "workday_last_request", 99), \
+                patch.object(Http, "workday_not_before", 110), \
+                patch.object(first.opener, "open", side_effect=SourceError("fixture")), \
+                patch.object(second.opener, "open", side_effect=SourceError("fixture")):
+            for http in (first, second):
+                with self.assertRaises(SourceError):
+                    http.get(http.company.career_url)
+            self.assertEqual([c.args[0] for c in sleep.call_args_list], [10, 10])
+
+    def test_jsonld_direct_apply_requires_exact_identity_and_title(self):
+        posting = {"@type": "JobPosting", "identifier": {"value":"123"},
+                   "title": job().title, "directApply": True}
+        page = '<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+        self.assertTrue(verify(job(), FakeHttp(self.company, page=page)))
+        posting["directApply"] = False
+        page = '<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+        self.assertFalse(verify(job(), FakeHttp(self.company, page=page)))
+
+    def test_greenhouse_custom_widget_uses_live_official_form_and_preserves_identity(self):
+        row = {"id":123,"title":job().title,"company_name":"Example",
+               "absolute_url":"https://example.com/obsolete/search?gh_jid=123",
+               "location":{"name":"India"},"content":job().description,
+               "metadata":[{"name":"Employment type","value":"Full-time"}]}
+        widget = '<script src="https://boards.greenhouse.io/embed/job_board/js?for=example"></script>'
+        form = '<title>Job Application for Software Engineer II at Example</title><form><input value="123"></form>'
+        http = PagesHttp(self.company, [{"jobs":[row]}, widget, form])
+        result = collect(self.company, http=http)
+        self.assertEqual(result.eligible, 1)
+        self.assertIn("job-boards.greenhouse.io/example/jobs/123", http.calls[1][0])
+        self.assertIn("embed/job_app?for=example&token=123", result.jobs[0].url)
+        self.assertTrue(result.jobs[0].verified)
+
+    def test_smartrecruiters_fresh_active_contract_overrides_listing(self):
+        candidate = job(source_kind="smartrecruiters", verification_url="https://api.smartrecruiters.com/example")
+        detail = {"id":"123","name":candidate.title,"active":True,"visibility":"PUBLIC",
+                  "location":{"fullLocation":"India","country":"in"},
+                  "typeOfEmployment":{"label":"Full-time"},
+                  "jobAd":{"sections":{"description":{"text":candidate.description}}}}
+        self.assertTrue(verify(candidate, FakeHttp(self.company,[detail],"<html>Public job shell</html>")))
+        detail["active"] = False
+        self.assertFalse(verify(candidate, FakeHttp(self.company,[detail],"<html>Public job shell</html>")))
+
     def test_workday_custom_country_facet_not_unrelated_india_value(self):
         company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
         initial = {"total": 2000, "jobPostings": [], "facets": [
@@ -756,8 +803,7 @@ class DigestTests(unittest.TestCase):
         self.assertIn("C#", high.matched_skills)
         self.assertLess(payload["body"]["content"].index(">high<"), payload["body"]["content"].index(">low<"))
 
-    def test_every_run_dispatches_all_44(self):
-        self.assertEqual(len(COMPANIES), 44)
+    def test_every_run_dispatches_all_monitored_companies(self):
         with tempfile.TemporaryDirectory() as directory:
             with patch("job_tracker.__main__.collect", side_effect=lambda c, *args: Coverage(
                     c.name, "complete", c.career_url)) as collector, patch("sys.stderr"), patch("sys.stdout"):

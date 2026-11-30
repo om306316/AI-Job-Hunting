@@ -6,7 +6,7 @@ library are sufficient for discovery; no hosted service, API key, LLM or
 dependency installation is required. Automatic mail additionally requires the
 configured local Outlook account described below.
 
-**All 44 companies are checked on every run, but complete source support is not
+**All 55 companies are checked on every run, but complete source support is not
 yet available for every company. Incomplete/failed coverage is never reported as
 "no openings."** The `daily` command can send through locally configured Outlook;
 the other discovery/export commands do not send. The owning Project manages the
@@ -45,7 +45,7 @@ reads. For example, the safe live validation used:
 python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 ```
 
-Every run still dispatches all 44 companies, even when one portal fails.
+Every run still dispatches all 55 companies, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
 Eightfold reads are paced across companies, not independently per worker.
 Microsoft uses deduplicated India keyword queries (software titles and the
@@ -58,13 +58,35 @@ recorded for the next run instead of retrying early.
 
 ## Sources and coverage limits
 
-`job_tracker\companies.py` is the complete 44-company registry, including every
+`job_tracker\companies.py` is the complete 55-company registry, including every
 company in the requested list. Source pages are only discovery seeds unless a
 working official adapter is identified.
 
 Live-read, employer-identified Greenhouse feeds are configured for **Stripe,
 Airbnb, Databricks, MongoDB, Cloudflare, Rubrik, Razorpay, Groww, and Harness**.
 Freshworks and Swiggy use their verified **SmartRecruiters** boards.
+The expanded watchlist adds **Okta, Twilio, Zscaler, Druva, Agoda, Elastic,
+InMobi, New Relic, GitLab, Coinbase and Paytm**. Their live ATS feeds were checked
+for matching employer identity, tenant URLs and actual India postings; Paytm
+uses Lever and the other ten use Greenhouse. A reachable feed does not imply
+that any current role meets the unchanged eligibility policy.
+
+**PhonePe** now uses its employer-published `PHONEPELIMITED` SmartRecruiters
+tenant, and **ServiceNow** uses `ServiceNow`. SmartRecruiters enumeration uses
+the verified case-sensitive `country=in` filter, count-checked pagination and
+fresh active/public posting metadata before admitting a role. `country=IN`
+incorrectly returns zero on that API and must not be substituted.
+Greenhouse verification resolves the live hosted job route instead of trusting
+obsolete custom search URLs. Where the employer publishes a Greenhouse
+application widget, its actual matching-ID application form is checked.
+Exact matching JobPosting `directApply: true` also supports legitimate
+JavaScript-rendered application pages without inventing a visible form.
+
+Workday requests share a two-second platform-wide pacing gate and bounded
+429 cooldown; Eightfold shares a three-second gate. Retry-After is honored,
+with bounded exponential backoff and jitter otherwise. These controls reduce
+self-induced bursts, but cannot promise access from a datacenter IP or turn
+an incomplete portal into complete coverage.
 **Amazon's official search API** was read live;
 `country=IND` is the verified India filter (the similarly named `country[]`
 parameter does not filter correctly). These adapters check pagination/counts,
@@ -130,7 +152,7 @@ public records can still be verified; the company remains incomplete. The latest
 per-company result is `.tracker\latest-coverage.json`; history remains in
 SQLite, including earlier successful runs when a later inventory changes
 mid-pagination. Complete coverage is **run-specific**, not a promise that a
-working portal will never change or throttle. Comprehensive all-44 coverage
+working portal will never change or throttle. Comprehensive all-company coverage
 is not claimed.
 
 The final repair validation on **2026-11-30** checked all 44 companies:
@@ -318,7 +340,7 @@ mail connector, set `JOB_TRACKER_RECIPIENT` locally, outside source control.
 An approved mail runner must follow this protocol:
 
 1. Invoke `python -m job_tracker claim`. It requires a configured recipient,
-   reruns all 44 companies, rebuilds the digest from fresh eligibility checks,
+   reruns all monitored companies, rebuilds the digest from fresh eligibility checks,
    and atomically reserves it as `sending` before returning the payload. `null`
    means nothing to send. Do not send an old `export` or `run` payload.
 2. Submit the returned `mail_connector_arguments` exactly once through the
@@ -366,6 +388,15 @@ itself. Blocked/incomplete portals still need adapter improvements; their
 coverage note must not be interpreted as no jobs.
 
 ## Opening Room website (Firebase Spark)
+
+Within each of the three existing Jobs sections, rows are **newest posted first**.
+Only explicit valid ISO dates/timestamps or named-month official dates are used.
+Missing, relative, ambiguous or invalid posting dates fall back to the original
+first-discovered timestamp and are visibly labelled **Discovered**, with
+"Official posting date unavailable"; they are never presented as newly posted.
+The section order and membership are unchanged, and Applied remains sorted by
+application time, newest first. Fit badges remain visible but no longer override
+chronological order within a section.
 
 ### Private cloud refresh (no PC or AI credits)
 

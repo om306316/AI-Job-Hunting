@@ -124,3 +124,42 @@ test("loading, denied access and unseeded setup never look like an empty success
   await expect(page.getByLabel("Your search at a glance")).toBeVisible();
   await expect(page.getByText("You're all caught up.")).toBeVisible();
 });
+
+test("each section is newest first, discovery fallback is labelled, Applied uses application time", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const day = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+  const rows = [
+    {jobId:"new-old",fit:"strong",baseline:false,posted:"2000-01-01"},
+    {jobId:"new-recent",fit:"aligned",baseline:false,posted:"2001-01-01"},
+    {jobId:"strong-old",fit:"strong",baseline:true,posted:"2000-01-01"},
+    {jobId:"strong-fallback",fit:"strong",baseline:true,posted:"Unavailable"},
+    {jobId:"aligned-old",fit:"aligned",baseline:true,posted:"2000-01-01"},
+    {jobId:"aligned-recent",fit:"aligned",baseline:true,posted:"2001-01-01"},
+  ];
+  for (const row of rows) await put("trackerJobs",row.jobId,{
+    ...row,foundOn:day,firstDiscovered:new Date().toISOString(),company:"Synthetic fixture",title:"Software Engineer",
+    applyUrl:"https://example.com/fixture",location:"India",experience:"3 years",arrangement:"Unavailable",
+    description:"Synthetic sorting fixture, not a real opening.",fitReasons:[],fitScore:row.fit==="strong"?100:1,skills:[],closed:false,
+  });
+  await put("trackerMeta","status",{lastRefreshed:new Date().toISOString(),complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  for (const [section, ids] of [
+    ["New openings for today",["new-recent","new-old"]],
+    ["Strong fits",["strong-fallback","strong-old"]],
+    ["Other openings aligning",["aligned-recent","aligned-old"]],
+  ] as const) {
+    const table = page.getByRole("table",{name:section});
+    await expect(table.locator(".job-row")).toHaveCount(2);
+    expect(await table.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(ids);
+  }
+  await expect(page.locator('[data-job-id="strong-fallback"] .date-cell')).toContainText("DISCOVERED");
+  await expect(page.locator('[data-job-id="strong-fallback"] .date-cell')).toContainText("Official posting date unavailable");
+  await page.getByLabel("Application status for new-recent").selectOption("applied");
+  await page.getByLabel("Application status for new-old").selectOption("applied");
+  await page.getByRole("button",{name:/^Applied \d/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(2);
+  expect(await page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(["new-old","new-recent"]);
+});

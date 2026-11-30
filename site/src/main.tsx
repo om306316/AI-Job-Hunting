@@ -3,13 +3,14 @@ import { createRoot } from "react-dom/client";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup, signOut, type User } from "firebase/auth";
 import { collection, doc, onSnapshot, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
+import { newestFirst, openingDate } from "./dates";
 import "./style.css";
 
 type Job = {
   id: string; company: string; jobId: string; title: string; applyUrl: string;
   location: string; experience: string; posted: string; arrangement: string;
   description: string; fit: "strong" | "aligned"; fitReasons: string[];
-  fitScore: number; skills: string[]; foundOn: string; baseline: boolean; closed: boolean;
+  fitScore: number; skills: string[]; foundOn: string; firstDiscovered?: string; baseline: boolean; closed: boolean;
 };
 type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null };
 type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string; refreshMode?: string; manualRefreshUrl?: string };
@@ -169,9 +170,9 @@ function App() {
   const applied = jobs.filter(j => applications[j.id]?.applied);
   const isNew = (j: Job) => j.foundOn === day && !j.baseline;
   const matches = (j: Job) => `${j.title} ${j.company} ${j.location} ${j.skills.join(" ")}`.toLowerCase().includes(search.toLowerCase());
-  const sort = (a: Job, b: Job) => Number(b.fit === "strong") - Number(a.fit === "strong") || b.fitScore - a.fitScore || a.company.localeCompare(b.company);
+  const sort = newestFirst;
   const sections: [string, Job[], string][] = tab === "applied"
-    ? [["Applied", applied.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.seconds || 0) - (applications[a.id]?.appliedAt?.seconds || 0)), "Your next chapters are in motion."]]
+    ? [["Applied", applied.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Your next chapters are in motion."]]
     : [
       ["New openings for today", open.filter(j => isNew(j) && matches(j)).sort(sort), "Freshly discovered, never repeated below."],
       ["Strong fits", open.filter(j => !isNew(j) && j.fit === "strong" && matches(j)).sort(sort), "A small shortlist. Strong overlap with your core stack."],
@@ -217,15 +218,16 @@ function App() {
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
           {!rows.length ? <div className="empty"><span>✧</span><div><strong>{search ? "No matches for this search." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
-          <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
+          <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "POSTED / DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
             {rows.map((job, index) => {
               const application = applications[job.id];
+              const date = openingDate(job);
               return <article role="row" data-job-id={job.jobId} key={job.id} className={`job-row ${tab === "applied" ? "applied-grid" : ""} ${application?.rejectionReceived ? "rejected" : ""} ${leaving.has(job.id) ? "leaving" : ""}`} style={{ "--row-delay": `${index * 28}ms`, animation: index < 8 ? undefined : "none" } as React.CSSProperties}>
                 <div className="opportunity" role="cell"><div className="company-line"><span className="company-logo">{job.company.slice(0,1)}</span><span>{job.company}</span><span tabIndex={0} className={"fit " + job.fit} aria-label={job.fit + ": " + job.fitReasons.join("; ")} title={job.fitReasons.join("\n")}>{job.fit === "strong" ? "✦ Strong fit" : "Aligned"}</span>{job.closed && <span className="closed">Closed</span>}</div>
                   <a className="job-title" href={/^https:\/\//.test(job.applyUrl) ? job.applyUrl : undefined} target="_blank" rel="noopener noreferrer">{job.title}<span>↗</span></a>
                   <p className="job-description">{job.description}</p><div className="chips">{job.skills.slice(0,3).map(skill => <span key={skill}>{skill}</span>)}<span className="job-id">#{job.jobId}</span></div></div>
                 <div className="location" role="cell"><strong>{job.location}</strong><span>{job.arrangement}</span><p title={job.experience}>{job.experience}</p></div>
-                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong><button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button>{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><strong>{job.baseline ? "Your existing list" : job.foundOn}</strong><span>Posted {job.posted}</span></>}</div>
+                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong><button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button>{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><span className="mini-label">{date.label.toUpperCase()}</span><strong>{date.timestamp === undefined ? "Unavailable" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(date.timestamp)}</strong><span>{date.label === "Discovered" ? "Official posting date unavailable" : job.baseline ? "Your existing list" : "Discovered " + job.foundOn}</span></>}</div>
                 <div className="status-cell" role="cell"><label className="status-select"><select aria-label={`Application status for ${job.jobId}`} value={application?.applied ? "applied" : "not-applied"} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "applied")}><option value="not-applied">Not applied</option><option value="applied">Applied</option></select><span>⌄</span></label></div>
               </article>;
             })}

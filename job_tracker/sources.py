@@ -1,5 +1,6 @@
 """Public official adapters; unknown/dynamic portals remain explicitly incomplete."""
 import json
+import random
 import re
 import threading
 import time
@@ -52,6 +53,9 @@ class RestrictedRedirect(HTTPRedirectHandler):
 class Http:
     eightfold_lock = threading.Lock()
     eightfold_last_request = 0.0
+    workday_lock = threading.Lock()
+    workday_last_request = 0.0
+    workday_not_before = 0.0
 
     def __init__(self, company: Company, timeout=20, retries=2):
         self.company = company
@@ -76,11 +80,16 @@ class Http:
         body = json.dumps(payload).encode() if payload is not None else None
         for attempt in range(self.retries + 1):
             eightfold_source = self.company.kind == "eightfold"
-            with Http.eightfold_lock if eightfold_source else self.lock:
-                last = Http.eightfold_last_request if eightfold_source else self.last_request
-                time.sleep(max(0, (2.0 if eightfold_source else .15) - (time.monotonic() - last)))
+            workday_source = self.company.kind == "workday"
+            with Http.eightfold_lock if eightfold_source else Http.workday_lock if workday_source else self.lock:
+                last = Http.eightfold_last_request if eightfold_source else Http.workday_last_request if workday_source else self.last_request
+                interval = 3.0 if eightfold_source else 2.0 if workday_source else .15
+                time.sleep(max(0, interval - (time.monotonic() - last),
+                               Http.workday_not_before - time.monotonic() if workday_source else 0))
                 if eightfold_source:
                     Http.eightfold_last_request = time.monotonic()
+                elif workday_source:
+                    Http.workday_last_request = time.monotonic()
                 else:
                     self.last_request = time.monotonic()
             req = Request(url, data=body, headers={
@@ -99,7 +108,7 @@ class Http:
                     raise SourceError("HTTP {}: {}".format(exc.code, url),
                                       "source_rate_limited" if exc.code == 429 else "portal_unavailable") from exc
                 delay = exc.headers.get("Retry-After", "")
-                seconds = 15 * (attempt + 1) if exc.code == 429 else 2 ** attempt
+                seconds = (15 * 2 ** attempt if exc.code == 429 else 2 ** attempt) + random.uniform(0, 1)
                 if delay.isdigit():
                     seconds = int(delay)
                 elif delay:
@@ -111,6 +120,9 @@ class Http:
                 if seconds > 60:
                     raise SourceError("HTTP {} requires a longer Retry-After; retry next run: {}".format(
                         exc.code, url), "source_rate_limited" if exc.code == 429 else "portal_unavailable") from exc
+                if workday_source and exc.code == 429:
+                    with Http.workday_lock:
+                        Http.workday_not_before = max(Http.workday_not_before, time.monotonic() + seconds)
                 time.sleep(seconds)
             except (URLError, TimeoutError, OSError) as exc:
                 if attempt == self.retries:
@@ -242,7 +254,11 @@ def structured_job(company, value, page_url, expected_job=None):
         if position:
             identities.append(position)
     if not identifier and expected_job and (
-            canonical(value.get("url") or page_url) == canonical(expected_job.url)
+            canonical(value.get("url") or page_url) in {
+                canonical(expected_job.url),
+                canonical(expected_job.verification_url)
+                if expected_job.source_kind == "greenhouse" and expected_job.verification_url
+                else canonical(expected_job.url)}
             and value.get("title") == expected_job.title
             and any(re.search(r"(?<![A-Za-z0-9])" + re.escape(identity)
                               + r"(?![A-Za-z0-9])", page_url) for identity in identities)):
@@ -293,8 +309,21 @@ def admissible(job):
     return evaluate(job, require_verified=False) or job.tier == "needs_review"
 
 
+def application_page(job, http):
+    final, raw = http.get(job.verification_url if job.source_kind == "greenhouse" else job.url)
+    if job.source_kind == "greenhouse":
+        board = urlsplit(job.verification_url).path.strip("/").split("/")[0]
+        widget = re.search(
+            r'<script[^>]+src=["\']https://boards\.greenhouse\.io/embed/job_board/js\?for=([^"\'&]+)',
+            raw, re.I)
+        if widget and widget.group(1).lower() == board.lower():
+            return http.get("https://boards.greenhouse.io/embed/job_app?" +
+                            urlencode({"for": board, "token": job.job_id}))
+    return final, raw
+
+
 def verify(job, http, cached_page=None, fresh_metadata=None):
-    if job.verification_url:
+    if job.verification_url and job.source_kind != "greenhouse":
         data = fresh_metadata if fresh_metadata is not None else http.json(job.verification_url)
         if job.source_kind == "workday":
             detail = data.get("jobPostingInfo", {})
@@ -320,6 +349,16 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
             if employment is not None:
                 job.employment = employment
             job.arrangement = detail.get("workLocationOption")
+        elif job.source_kind == "smartrecruiters":
+            detail = data
+            accepting = detail.get("active") is True and detail.get("visibility") == "PUBLIC"
+            identifier, title = detail.get("id"), detail.get("name")
+            location = detail.get("location", {})
+            job.location = location.get("fullLocation", location.get("city", ""))
+            job.country = location.get("country")
+            job.employment = detail.get("typeOfEmployment", {}).get("label")
+            job.description = " ".join(text(section.get("text", "")) for section in
+                                      detail.get("jobAd", {}).get("sections", {}).values())
         else:
             raise SourceError("Unknown application verification contract")
         if not accepting or str(identifier) != job.job_id or title != job.title:
@@ -328,7 +367,7 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
             return False
         final, raw = cached_page or http.get(job.url)
         return canonical(final) == canonical(job.url) and still_open(raw)
-    final, raw = cached_page or http.get(job.url)
+    final, raw = cached_page or application_page(job, http)
     http.allowed(final)
     if not still_open(raw):
         return False
@@ -346,6 +385,11 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
                 return False
     title_present = " ".join(job.title.lower().split()) in [
         heading.lower() for heading in page.headings]
+    if job.source_kind == "greenhouse" and page.has_form:
+        document_title = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+        if document_title:
+            title_present = title_present or text(document_title.group(1)).lower() == (
+                "Job Application for {} at {}".format(job.title, job.company).lower())
     # A generic careers redirect is not an application page, even if HTTP 200.
     application = page.has_form or bool(re.search(
         r"\bapply (?:now|for this job|for this position)|submit application\b|"
@@ -373,7 +417,11 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
                 if deadline and expired(deadline):
                     return False
                 id_present = True
-    return title_present and id_present and application
+                application = application or posting.get("directApply") is True
+    accepted = title_present and id_present and application
+    if accepted:
+        job.url = canonical(final)
+    return accepted
 
 
 def expired(value):
@@ -414,7 +462,10 @@ def greenhouse(company, http, board):
                   employment=metadata(items, r"employment type|job type"),
                   posted=row.get("first_published"), updated=row.get("updated_at"),
                   level=metadata(items, r"job level"),
-                  arrangement=metadata(items, r"working model|workplace|work arrangement"))
+                  arrangement=metadata(items, r"working model|workplace|work arrangement"),
+                  source_kind="greenhouse",
+                  verification_url="https://job-boards.greenhouse.io/{}/jobs/{}".format(
+                      quote(board, safe=""), quote(str(row["id"]), safe="")))
         if row.get("application_deadline") and expired(row["application_deadline"]):
             job.rejection = "Application deadline passed"
         jobs.append(job)
@@ -665,9 +716,9 @@ def microsoft_queries(company, http):
 
 
 def enrich_employment(job, http):
-    final, raw = http.get(job.url)
+    final, raw = application_page(job, http)
     http.allowed(final)
-    if canonical(final) != canonical(job.url) or not still_open(raw):
+    if (canonical(final) != canonical(job.url) and job.source_kind != "greenhouse") or not still_open(raw):
         return final, raw
     for script in Page(raw).scripts:
         for posting in job_postings(script):
@@ -830,7 +881,7 @@ def smartrecruiters(company, http, board):
     base = "https://api.smartrecruiters.com/v1/companies/" + quote(board, safe="") + "/postings"
     offset, total, jobs, ids = 0, None, [], set()
     while total is None or offset < total:
-        data = http.json(base + "?limit=100&offset=" + str(offset))
+        data = http.json(base + "?country=in&limit=100&offset=" + str(offset))
         rows = data.get("content")
         if not isinstance(rows, list) or not isinstance(data.get("totalFound"), int):
             raise SourceError("SmartRecruiters schema changed")
@@ -841,6 +892,8 @@ def smartrecruiters(company, http, board):
         if not rows and offset < total:
             raise SourceError("SmartRecruiters pagination ended early")
         for row in rows:
+            if row.get("location", {}).get("country", "in").lower() != "in":
+                raise SourceError("SmartRecruiters ignored the India country filter")
             if row["id"] in ids:
                 raise SourceError("SmartRecruiters repeated page")
             ids.add(row["id"])
@@ -861,11 +914,12 @@ def smartrecruiters(company, http, board):
                 posted=detail.get("releasedDate"), country=location.get("country"),
                 level=detail.get("experienceLevel", {}).get("label"),
                 arrangement="Hybrid" if location.get("hybrid") else
-                "Remote" if location.get("remote") else None))
+                "Remote" if location.get("remote") else None,
+                source_kind="smartrecruiters", verification_url=row["ref"]))
         offset += len(rows)
         if total > 20000:
             raise SourceError("SmartRecruiters pagination safety limit reached")
-    return jobs, base
+    return jobs, base + "?country=in"
 
 
 def portal(company, http, max_pages):
@@ -934,6 +988,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
     coverage = Coverage(company.name, "failed", company.career_url)
     if company.name == "Microsoft":
         coverage.scope = "targeted_keyword_queries"
+    elif company.kind == "smartrecruiters":
+        coverage.scope = "india_country_filter"
     try:
         if company.kind == "greenhouse":
             jobs, source = greenhouse(company, http, company.board)
