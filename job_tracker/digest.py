@@ -3,6 +3,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from .models import canonical
+from .profile import classify
 
 
 def local_date():
@@ -34,17 +35,27 @@ def render(jobs, date=None):
     companies = len({job.company for job in jobs})
     subject = "New SDE2 Job Openings in India \u2013 {} \u2013 {}".format(date, count)
     esc = lambda value: html.escape(str(value), quote=True)
-    most_relevant = "; ".join("{}: {}".format(j.company, j.title) for j in jobs[:3])
-    backend = [j for j in jobs if re.search(r"backend|back.end|full.stack", j.title, re.I)]
-    interesting = "; ".join("{}: {}".format(j.company, j.title) for j in backend[:3])
     pieces = [
-        "<h2>{} newly discovered eligible openings across {} companies</h2>".format(count, companies),
-        "<p>Most relevant: {}</p>".format(esc(most_relevant)),
-        "<p>Backend/full-stack: {}</p>".format(esc(interesting or "No explicitly titled matches")),
+        "<h2>New openings for today</h2>",
+        "<p>{} new openings across {} companies.</p>".format(count, companies),
         "<p>Newly discovered is not necessarily newly posted; the initial run is a baseline. "
         "Unknown metadata is labelled unavailable. Coverage failures are recorded separately.</p>",
-        "<table><thead><tr>",
     ]
+    for job in jobs:
+        classify(job)
+    for label, fit in (("Strong fits", "strong"), ("Other openings aligning", "aligned")):
+        group = [job for job in jobs if job.fit == fit]
+        pieces.append("<h3>{}</h3>".format(label))
+        if not group:
+            pieces.append("<p>No new openings in this group.</p>")
+        else:
+            pieces.extend(table(group, esc))
+    return {"subject": subject, "body": {"contentType": "HTML", "content": "".join(pieces)},
+            "job_count": count, "company_count": companies, "date": date}
+
+
+def table(jobs, esc):
+    pieces = ["<table><thead><tr>"]
     for column in ("Company", "Job Title", "Location", "Experience", "Posted Date", "Job ID", "Apply Link"):
         pieces.append("<th>{}</th>".format(column))
     pieces.append("</tr></thead><tbody>")
@@ -61,7 +72,7 @@ def render(jobs, date=None):
                           esc(job.arrangement or "Unavailable"), esc(description(job)),
                           esc(job.updated or "Unavailable"), job.fit_score,
                           esc(", ".join(job.matched_skills) or "No keyword matches"),
-                          esc("; ".join(job.evidence))))
+                          esc("; ".join(job.evidence)) +
+                          " Fit: {}. {}".format(esc(job.fit), esc("; ".join(job.fit_reasons)))))
     pieces.append("</tbody></table>")
-    return {"subject": subject, "body": {"contentType": "HTML", "content": "".join(pieces)},
-            "job_count": count, "company_count": companies, "date": date}
+    return pieces

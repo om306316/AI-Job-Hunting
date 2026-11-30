@@ -86,6 +86,8 @@ class Job:
     minimum_experience: Optional[int] = None
     fit_score: int = 0
     matched_skills: List[str] = field(default_factory=list)
+    fit: str = "aligned"
+    fit_reasons: List[str] = field(default_factory=list)
 
     def data(self):
         return asdict(self)

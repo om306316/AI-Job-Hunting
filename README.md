@@ -268,7 +268,8 @@ never-notified IDs. A role reopened under a different ID is new; previously
 accepted IDs never repeat, and review roles never enter the message. An empty
 selection sends nothing. The subject uses the India date:
 `New SDE2 Job Openings in India – [DD Mon YYYY] – [N] Jobs`.
-HTML includes ranked highlights, all rows, metadata/technical descriptions and a
+HTML uses only "New openings for today", "Strong fits" and "Other openings
+aligning", with ranked rows, metadata/technical descriptions and a
 list of incomplete/failed portals. A UTF-8 CSV contains the same jobs. CSV
 formula prefixes are escaped. No mail MCP attachment encoding is used.
 
@@ -340,6 +341,15 @@ An approved mail runner must follow this protocol:
 Delivery state is separate from discovery; the tracker never treats an unsent
 pending digest as sent. Prefer `daily` for the configured Outlook workflow;
 manual handoff is an alternative, not a second sender to run in parallel.
+
+### Fit labels shared by email and website
+
+`strong` is a deliberately narrow technology-overlap tier: a verified confirmed
+role with a stated minimum of 1-3 years, score at least 55, an API/distributed
+systems signal, and either both C# and .NET or all of TypeScript, React and Node.js
+in the posting. All other eligible roles are `aligned`, not excluded. Reasons
+quote detected technology signals and stated experience only; these labels are
+not probabilities or a claim that every requirement is met.
 
 ## Scheduling and remaining coverage
 

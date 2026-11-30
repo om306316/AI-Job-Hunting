@@ -48,3 +48,17 @@ def score(job):
     matched = [(name, weight) for name, pattern, weight in SKILLS if re.search(pattern, content, re.I)]
     job.matched_skills = [name for name, _ in sorted(matched, key=lambda item: -item[1])]
     job.fit_score = min(100, sum(weight for _, weight in matched))
+
+
+def classify(job):
+    skills = set(job.matched_skills)
+    core = {".NET", "C#"}.issubset(skills) or {"TypeScript", "React", "Node.js"}.issubset(skills)
+    services = bool(skills & {"REST/APIs", "Microservices/distributed systems"})
+    job.fit = "strong" if (job.verified and job.tier == "confirmed" and core and services
+                           and job.fit_score >= 55 and job.minimum_experience is not None
+                           and 1 <= job.minimum_experience <= 3) else "aligned"
+    job.fit_reasons = ["Posting mentions " + name for name in job.matched_skills[:4]]
+    if job.minimum_experience is not None:
+        job.fit_reasons.append("Stated required minimum: {} years".format(job.minimum_experience))
+    if not job.fit_reasons:
+        job.fit_reasons = ["Verified eligible software role; specific technology overlap unavailable"]

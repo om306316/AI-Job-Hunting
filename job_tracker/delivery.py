@@ -66,7 +66,7 @@ def prepare(store, pending, config):
     note = "<p>Portal coverage: {}. Incomplete/failed portals retry next run.</p>".format(
         html.escape(", ".join(limited) or "All monitored portals complete"))
     body = payload["body"]["content"]
-    position = body.index("<table>")
+    position = body.index("<h3>")
     body = body[:position] + note + body[position:]
     folder = store.directory / "deliveries" / identifier
     folder.mkdir(parents=True, exist_ok=True)

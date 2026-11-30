@@ -2,7 +2,7 @@ import re
 from typing import Optional
 
 from .models import Job
-from .profile import score
+from .profile import classify, score
 
 
 INDIA = re.compile(
@@ -86,6 +86,8 @@ def evaluate(job: Job, require_verified=True) -> bool:
     job.minimum_experience = None
     job.fit_score = 0
     job.matched_skills = []
+    job.fit = "aligned"
+    job.fit_reasons = []
 
     def reject(reason):
         job.rejection = reason
@@ -161,6 +163,7 @@ def evaluate(job: Job, require_verified=True) -> bool:
             r".{0,35}\b(hybrid|on[- ]site|remote)\b", job.description, re.I)
         job.arrangement = match.group(1) if match else None
     job.tier = "needs_review" if review else "confirmed"
+    classify(job)
     if review:
         job.rejection = "Needs review: stated required experience unavailable"
         return False
