@@ -141,8 +141,13 @@ def main(argv=None):
                         store = Store(args.state_dir)
                         store.recover()
                         remote.put("trackerMeta", "status", dict(status, refreshState="running"))
-                        execute_run(store, args)
-                        print(json.dumps(sync(store, remote, request_token=token)))
+                        try:
+                            execute_run(store, args)
+                            print(json.dumps(sync(store, remote, request_token=token)))
+                        except (StateError, sqlite3.Error, OSError):
+                            remote.put("trackerMeta", "status", dict(
+                                status, refreshState="failed", lastRequest=token))
+                            raise
                         store.close()
                         store = None
                 if args.once:

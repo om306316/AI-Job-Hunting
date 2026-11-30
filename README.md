@@ -367,6 +367,14 @@ coverage note must not be interpreted as no jobs.
 
 ## Opening Room website (Firebase Spark)
 
+Hosting: https://opening-room-om306316.web.app/ (dedicated project
+`opening-room-om306316`, standard free-tier Firestore in `asia-south1`).
+The deployed sign-in shell and owner-only rules are live. Google sign-in must
+be enabled in that project's Authentication console and admin credentials must
+be configured before the first production sync; an empty, unseeded database
+does not grant access to anyone. Owner login and the production application
+round-trip must be checked after setup, not inferred from emulator results.
+
 The dark-first, responsive React site in `site` uses Firebase Google sign-in,
 Firestore listeners and Firebase Hosting. Nothing runs in a paid cloud service.
 Only the Google account configured in the admin-only `privateConfig/owner`

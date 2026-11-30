@@ -4,7 +4,7 @@ from unittest.mock import patch
 from job_tracker.models import Job, Coverage
 from job_tracker.store import Store, StateError
 from job_tracker.site_sync import sync, document_id
-from job_tracker.__main__ import daily_sinks
+from job_tracker.__main__ import daily_sinks, main
 
 
 class Remote:
@@ -68,3 +68,13 @@ class SyncTests(unittest.TestCase):
             result = daily_sinks(self.store, {}, False)
             self.assertEqual(result["site"]["status"], "synced")
             self.assertEqual(result["email"]["status"], "failed")
+    def test_worker_failure_is_visible_and_acknowledges_request_for_retry(self):
+        token = "2026-11-30T12:00:00Z"
+        self.remote.put("refreshRequests", "current", {"requestedAt": token})
+        with patch("job_tracker.site_sync.Firestore", return_value=self.remote), \
+             patch("job_tracker.site_sync.config", return_value={}), \
+             patch("job_tracker.__main__.execute_run", side_effect=StateError("refresh failed")):
+            self.assertEqual(main(["--state-dir", self.temp.name, "worker", "--once"]), 1)
+        status = self.remote.get("trackerMeta", "status")
+        self.assertEqual(status["refreshState"], "failed")
+        self.assertEqual(status["lastRequest"], token)

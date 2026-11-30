@@ -81,6 +81,10 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   for (const [key, record] of newJobs) await put("trackerJobs",key,record);
   await page.getByRole("button",{name:/Refresh openings/}).click();
   await expect(page.getByText("Waiting for the tracker on your PC")).toBeVisible();
+  const request = await (await fetch(`${base}/refreshRequests/current`, {headers:{Authorization:"Bearer owner"}})).json();
+  await put("trackerMeta","status",{...seed.meta,refreshState:"failed",lastRequest:request.fields.requestedAt.timestampValue});
+  await expect(page.getByText("Refresh failed. Restart the tracker on your PC and try again.")).toBeVisible();
+  await expect(page.getByRole("button",{name:/Refresh openings/})).toBeEnabled();
   await page.getByRole("button",{name:"Sign out"}).click();
   await expect(page.getByRole("button",{name:/Continue with Google/})).toBeVisible();
   await page.screenshot({path:path.join(screenshots,"sign-in-mobile.png"), animations:"disabled"});

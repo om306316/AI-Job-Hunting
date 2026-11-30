@@ -180,7 +180,7 @@ function App() {
         <h1>Your next move<br/><span>starts here.</span></h1><p>Less searching. More possibilities that feel like you.</p></div>
         <div className="hero-aside"><span className="today-label">{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date())}</span>
           <button className="primary" onClick={refresh} disabled={!!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>
-          <span className="sync-state" role="status">{meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.lastRefreshed ? "Last refreshed " + formatTime(meta.lastRefreshed) : "Waiting for the first tracker sync"}</span></div>
+          <span className="sync-state" role="status">{meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : meta.lastRefreshed ? "Last refreshed " + formatTime(meta.lastRefreshed) : "Waiting for the first tracker sync"}</span></div>
       </section>
       <section className="stats" aria-label="Your search at a glance">
         <div><span>OPEN POSSIBILITIES</span><strong><Counter value={open.length}/><i>↗</i></strong><small>Verified. In India. Ready for you.</small></div>
