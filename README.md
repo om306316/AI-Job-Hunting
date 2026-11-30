@@ -160,7 +160,7 @@ mid-pagination. Complete coverage is **run-specific**, not a promise that a
 working portal will never change or throttle. Comprehensive all-company coverage
 is not claimed.
 
-The final repair validation on **2026-11-30** checked all 44 companies:
+An earlier repair validation on **2026-11-30** checked the original 44 companies:
 **24 complete, 17 incomplete and 3 failed**, versus 10/29/5 before repair.
 Its unsent digest contains 126 verified Amazon openings. Microsoft and Qualcomm
 were rate-limited; Cisco and Walmart completed an earlier validation but their
@@ -455,25 +455,35 @@ Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
 
-Cloud verification on **2026-12-01 (IST)** completed two successful manual runs:
-[initial migration](https://github.com/om306316/AI-Job-Hunting/actions/runs/46496780486)
-in 14m27s, and
-[repeat refresh](https://github.com/om306316/AI-Job-Hunting/actions/runs/46501877295)
-in 7m12s. The latter rounds to 8 runner minutes, or **248 minutes for 31 daily
-runs** at that observed duration, against the account's shared 2,000 included
-minutes. This is a projection, not a reservation or latency guarantee.
-An intervening identity-endpoint timeout failed visibly while still persisting
-the collected database; bounded authentication retries were added and tested.
+Latest cloud verification on **2026-12-01 (IST)**:
+[final portal-repair run](https://github.com/om306316/AI-Job-Hunting/actions/runs/46513126825)
+completed in **11m24s**, checking all **55 companies: 37 complete, 16 incomplete,
+2 failed**. The original 44 improved from the
+[migration baseline](https://github.com/om306316/AI-Job-Hunting/actions/runs/46501877295)
+of **16 / 20 / 8** to **26 / 16 / 2**; all eleven additions completed in the
+real cloud runner. The latest duration rounds to 12 Actions minutes, or
+**372 minutes for 31 daily runs**, against the account's shared 2,000 included
+minutes. This is a projection, not a reservation, remaining-quota statement
+or latency guarantee. The 25-minute timeout is unchanged.
 
-Coverage was **18 complete / 21 incomplete / 5 failed** initially and **16 / 20 /
-8** on the repeat, versus the PC's **22 / 19 / 3**. Cloud Workday rate limits
-reduced coverage; comprehensive parity is not claimed. The repeat retained all
-80 previously verified jobs belonging to incomplete/failed portals. Production
-has **327 known-open jobs**, including retained history, rather than only the
-255 confirmed matches observed in that particular source run. All 322 notified
-IDs and baseline memberships survived. The repeat wrote three genuinely new
-job documents and one run-metadata document; no unchanged job was rewritten,
-and its identical follow-up sync made **zero writes**.
+The ten formerly limited portals complete in that run were Adobe, BrowserStack,
+Expedia, MongoDB, PhonePe, Salesforce, ServiceNow, Snowflake, Stripe and Walmart
+Global Tech. Cisco, Microsoft, NVIDIA and Qualcomm still encountered cloud
+429s; twelve other portals still need verified complete readers. Confluent and
+Zomato lack verified company-specific inventories behind their brand redirects.
+These limitations remain explicit; comprehensive support is not claimed.
+An [earlier repaired run](https://github.com/om306316/AI-Job-Hunting/actions/runs/46510356407)
+also succeeded, but with 31 / 21 / 3, illustrating that coverage is run-specific.
+
+Production has **345 known-open jobs**, including retained history, rather than
+only the 275 confirmed matches observed in the latest source run. All 322
+notified IDs/baseline memberships and all 9,064 prior discovery timestamps
+survived. All 78 previously eligible jobs on currently limited sources remained
+open. The latest refresh wrote only one run-metadata document and **zero job
+documents**; its identical follow-up sync and an independent read-only production
+comparison both found **zero unchanged writes**. No email was invoked.
+An earlier identity-endpoint timeout failed visibly while still persisting
+the database; bounded authentication retries remain tested.
 
 Hosting: https://opening-room-om306316.web.app/ (dedicated project
 `opening-room-om306316`, standard free-tier Firestore in `asia-south1`).
