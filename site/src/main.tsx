@@ -50,6 +50,8 @@ function App() {
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [workspaceAttempt, setWorkspaceAttempt] = useState(0);
   const [pending, setPending] = useState<Set<string>>(new Set());
   const [leaving, setLeaving] = useState<Set<string>>(new Set());
   const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> }>();
@@ -79,23 +81,36 @@ function App() {
     return () => { disposed = true; stop?.(); };
   }, []);
   useEffect(() => {
-    setJobs([]); setApplications({}); setMeta({}); setError(""); setLoading(true);
+    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setError(""); setLoading(true); setWorkspaceError("");
     if (!user || !connection) return;
-    let jobsReady = false, applicationsReady = false;
-    const ready = () => setLoading(!(jobsReady && applicationsReady));
-    const failed = (e: Error) => { setError("Workspace access failed. Only the approved Google account can open this tracker. " + e.message); setLoading(false); };
+    const confirmed = new Set<string>();
+    let readFailed = false, disposed = false;
+    const ready = (name: string, fromCache: boolean) => {
+      if (!fromCache) confirmed.add(name);
+      if (!disposed && !readFailed && confirmed.size === 4) setLoading(false);
+    };
+    const failed = (e: Error) => {
+      if (disposed) return;
+      readFailed = true;
+      setWorkspaceError("Signed in, but the private workspace could not be loaded. The tracker administrator may need to finish owner access and the first sync. " + e.message);
+      setLoading(false);
+    };
     const stops = [
-      onSnapshot(collection(connection.db, "trackerJobs"), snapshot => {
-        setJobs(snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job)); jobsReady = true; ready();
+      onSnapshot(collection(connection.db, "trackerJobs"), { includeMetadataChanges: true }, snapshot => {
+        setJobs(snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job)); ready("jobs", snapshot.metadata.fromCache);
       }, failed),
-      onSnapshot(collection(connection.db, "applications"), snapshot => {
-        setApplications(Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]))); applicationsReady = true; ready();
+      onSnapshot(collection(connection.db, "applications"), { includeMetadataChanges: true }, snapshot => {
+        setApplications(Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]))); ready("applications", snapshot.metadata.fromCache);
       }, failed),
-      onSnapshot(doc(connection.db, "trackerMeta", "status"), snapshot => setMeta(snapshot.data() || {}), failed),
-      onSnapshot(doc(connection.db, "refreshRequests", "current"), snapshot => setRequested(snapshot.data()?.requestedAt || null), failed),
+      onSnapshot(doc(connection.db, "trackerMeta", "status"), { includeMetadataChanges: true }, snapshot => {
+        setMeta(snapshot.data() || {}); ready("meta", snapshot.metadata.fromCache);
+      }, failed),
+      onSnapshot(doc(connection.db, "refreshRequests", "current"), { includeMetadataChanges: true }, snapshot => {
+        setRequested(snapshot.data()?.requestedAt || null); ready("request", snapshot.metadata.fromCache);
+      }, failed),
     ];
-    return () => stops.forEach(stop => stop());
-  }, [connection, user]);
+    return () => { disposed = true; stops.forEach(stop => stop()); };
+  }, [connection, user, workspaceAttempt]);
   async function login() {
     if (!connection) return;
     setError("");
@@ -163,6 +178,7 @@ function App() {
       ["Other openings aligning", open.filter(j => !isNew(j) && j.fit !== "strong" && matches(j)).sort(sort), "Worth exploring. Your next move might surprise you."],
     ];
   const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
+  const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
   return <div className="shell">
     <header className="topbar"><a className="brand" href="/"><span className="brand-mark">o<span>r</span></span>opening room<span className="brand-note">A LITTLE CLOSER.</span></a>
       <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme">◐</button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
@@ -179,9 +195,14 @@ function App() {
       <section className="hero"><div><span className="eyebrow"><span className="dot"/> THE SEARCH, A LITTLE MORE INTENTIONAL</span>
         <h1>Your next move<br/><span>starts here.</span></h1><p>Less searching. More possibilities that feel like you.</p></div>
         <div className="hero-aside"><span className="today-label">{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date())}</span>
-          <button className="primary" onClick={refresh} disabled={!!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>
-          <span className="sync-state" role="status">{meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : meta.lastRefreshed ? "Last refreshed " + formatTime(meta.lastRefreshed) : "Waiting for the first tracker sync"}</span></div>
+          <button className="primary" onClick={refresh} disabled={!workspaceReady || !!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>
+          <span className="sync-state" role="status">{workspaceError ? "Workspace access unavailable" : loading ? "Connecting to your private workspace…" : !workspaceReady ? "Workspace setup needs the first tracker sync" : meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : "Last refreshed " + formatTime(meta.lastRefreshed)}</span></div>
       </section>
+      {workspaceError ? <section className="error" role="alert">{workspaceError}<button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></section>
+        : loading ? <div className="skeletons" aria-label="Loading openings">{[1,2,3].map(n => <div key={n}/>)}</div>
+        : !workspaceReady ? <section className="empty" role="status"><div><strong>Workspace setup is not finished.</strong><p>The first tracker sync has not completed. No job counts are available yet.</p><button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></div></section> : null}
+      {error && <div className="error" role="alert">{error}<button className="quiet" onClick={() => setError("")}>Dismiss</button></div>}
+      {workspaceReady && <>
       <section className="stats" aria-label="Your search at a glance">
         <div><span>OPEN POSSIBILITIES</span><strong><Counter value={open.length}/><i>↗</i></strong><small>Verified. In India. Ready for you.</small></div>
         <div><span>NEW TODAY</span><strong className="accent"><Counter value={open.filter(isNew).length}/><i>✦</i></strong><small>A fresh start for your shortlist.</small></div>
@@ -191,9 +212,7 @@ function App() {
         <button className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
         <button className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{applied.length}</span></button>
       </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
-      {error && <div className="error" role="alert">{error}<button className="quiet" onClick={() => setError("")}>Dismiss</button></div>}
-      {loading ? <div className="skeletons" aria-label="Loading openings">{[1,2,3].map(n => <div key={n}/>)}</div> :
-        <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
+      <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
           {!rows.length ? <div className="empty"><span>✧</span><div><strong>{search ? "No matches for this search." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
           <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
@@ -209,8 +228,9 @@ function App() {
               </article>;
             })}
           </div>}
-        </section>)}</div>}
+        </section>)}</div>
       <footer><span><span className="dot"/> Official sources. Thoughtful matches.</span><details><summary>{meta.complete ?? 0} of {meta.companies ?? 44} portals complete</summary><p>{meta.limitations?.join(" · ") || "Coverage details will appear after sync."}</p><p>Incomplete coverage never means no openings. Last refreshed times use India Standard Time.</p></details></footer>
+      </>}
     </main>}
     {toast && <div className="toast" role="status"><span>✓</span>{toast.text}{toast.undo && <button onClick={() => toast.undo!().catch(e => setError("Could not undo: " + e.message))}>Undo</button>}<button aria-label="Dismiss notification" onClick={() => setToast(undefined)}>×</button></div>}
   </div>;

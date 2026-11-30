@@ -413,6 +413,14 @@ give the browser admin credentials or expose them through `VITE_*` variables.
 Put `{"project_id":"YOUR_PROJECT","owner_email":"YOUR_GOOGLE_EMAIL"}` in private
 `.tracker\site-config.json`, or set `JOB_TRACKER_FIREBASE_PROJECT` and
 `JOB_TRACKER_OWNER_EMAIL`. The first sync seeds the admin-only owner allowlist.
+Google sign-in alone does not grant database access. If bootstrap has not run,
+an authorized project administrator can create collection `privateConfig`,
+document `owner`, with one field `email` (Firestore **string**) set to the
+intended owner's exact Google email. This only repairs the allowlist; it does
+not seed jobs or configure future PC sync credentials. Never open the rules or
+allow browser self-enrollment to work around missing bootstrap. The UI offers
+**Retry workspace** after an administrator fixes access and distinguishes
+loading/access failures/unseeded setup from a successful empty search.
 
 ```powershell
 python -m pip install -r requirements-site.txt

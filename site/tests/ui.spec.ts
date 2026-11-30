@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
 const project = "demo-opening-room";
@@ -21,6 +21,7 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
     posted:"Unavailable", arrangement:"Unavailable", description:"Synthetic UI-test fixture, not a real opening.",
     fitReasons:["Test fixture"], fitScore:50,skills:["C#"],closed:false,
   });
+
   const seed = existsSync(seedPath) ? JSON.parse(readFileSync(seedPath,"utf8")) : {
     today:day, jobs:{new:fixture(false,"strong","new"),old:fixture(true,"strong","old"),aligned:fixture(true,"aligned","aligned")},
     meta:{lastRefreshed:new Date().toISOString(),complete:22,companies:44,limitations:["Test fixture"]},
@@ -88,4 +89,30 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await page.getByRole("button",{name:"Sign out"}).click();
   await expect(page.getByRole("button",{name:/Continue with Google/})).toBeVisible();
   await page.screenshot({path:path.join(screenshots,"sign-in-mobile.png"), animations:"disabled"});
+});
+
+test("loading, denied access and unseeded setup never look like an empty successful search", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  const held: Route[] = [];
+  await page.route("http://127.0.0.1:8080/**", route => { held.push(route); });
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.getByLabel("Loading openings")).toBeVisible();
+  await expect(page.getByLabel("Your search at a glance")).toHaveCount(0);
+  await expect(page.getByText("You're all caught up.")).toHaveCount(0);
+  await page.unroute("http://127.0.0.1:8080/**");
+  for (const route of held) await route.continue();
+  await expect(page.getByRole("alert")).toContainText("private workspace could not be loaded");
+  await expect(page.getByLabel("Your search at a glance")).toHaveCount(0);
+  await expect(page.getByText("You're all caught up.")).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/Refresh openings/})).toBeDisabled();
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  await page.getByRole("button",{name:"Retry workspace"}).click();
+  await expect(page.getByText("Workspace setup is not finished.")).toBeVisible();
+  await expect(page.getByLabel("Your search at a glance")).toHaveCount(0);
+  await expect(page.getByText("You're all caught up.")).toHaveCount(0);
+  await put("trackerMeta","status",{lastRefreshed:new Date().toISOString(),complete:44,companies:44});
+  await expect(page.getByLabel("Your search at a glance")).toBeVisible();
+  await expect(page.getByText("You're all caught up.")).toBeVisible();
 });
