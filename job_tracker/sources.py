@@ -1,4 +1,5 @@
 """Public official adapters; unknown/dynamic portals remain explicitly incomplete."""
+import base64
 import json
 import random
 import re
@@ -12,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .eligibility import evaluate, potential_role
+from .eligibility import evaluate, potential_role, without_preferred
 from .profile import SEARCH_TERMS
 from .models import Company, Coverage, Job, canonical, text
 
@@ -326,6 +327,25 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind == "sharechat":
+        data = http.json(job.verification_url, {
+            "source": "careers", "id": "", "code": "", "reqId": int(job.job_id)})
+        detail = data.get("data", {}).get("reqDetailsBO", {})
+        context = data.get("data", {})
+        if (data.get("status") != 200 or str(detail.get("reqId")) != job.job_id
+                or detail.get("reqTitle") != job.title or detail.get("requisitionPublished") is not True):
+            return False
+        active, maximum = context.get("activeApplicationCount"), context.get("maxActiveApplication")
+        if (type(active) is not int or type(maximum) is not int or not 0 <= active < maximum):
+            return False
+        job.description = text(detail.get("jdDisplay", ""))
+        stated = stated_experience(detail.get("expMin"), detail.get("expMax"))
+        job.required_qualifications = (stated + ". " + without_preferred(job.description)) if stated else None
+        job.location = "; ".join(p["office"] for p in detail.get("locationList", []) if p.get("office"))
+        if not admissible(job):
+            return False
+        final, raw = http.get(job.url)
+        return canonical(final) == canonical(job.url) and still_open(raw)
     if job.verification_url and job.source_kind != "greenhouse":
         data = fresh_metadata if fresh_metadata is not None else http.json(job.verification_url)
         if job.source_kind == "workday":
@@ -422,6 +442,16 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
                 id_present = True
                 application = application or posting.get("directApply") is True
     accepted = title_present and id_present and application
+    if accepted and job.source_kind == "talentbrew":
+        links = {urljoin(final, link) for link, label in page.anchor_links
+                 if label.lower() == "apply now"
+                 and dict(parse_qsl(urlsplit(link).query)).get("pipelineId") == job.job_id
+                 and urlsplit(link).hostname in http.company.trusted_hosts}
+        if len(links) != 1:
+            return False
+        apply_final, apply_raw = http.get(links.pop())
+        accepted = (dict(parse_qsl(urlsplit(apply_final).query)).get("pipelineId") == job.job_id
+                    and still_open(apply_raw) and job.title in Page(apply_raw).headings)
     if accepted:
         job.url = canonical(final)
     return accepted
@@ -988,13 +1018,321 @@ def portal(company, http, max_pages):
     return jobs, final, False, errors
 
 
+class TalentBrewPage(Page):
+    def __init__(self, raw):
+        self.results = {}
+        self.india = None
+        self.job_links = []
+        super().__init__(raw)
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if values.get("id") == "search-results":
+            self.results = values
+        if (tag == "input" and values.get("data-display") == "India"
+                and values.get("data-facet-type") == "2"):
+            self.india = values
+        if tag == "a" and "sr-item" in values.get("class", "").split():
+            self.job_links.append((values["data-job-id"], values["href"],
+                                   values.get("data-ui_object_detail") or values.get("data-ui-object-detail")))
+        super().handle_starttag(tag, attrs)
+
+
+def talentbrew(company, http):
+    base = "https://" + urlsplit(company.career_url).netloc
+    _, raw = http.get(company.career_url)
+    page = TalentBrewPage(raw)
+    if not page.india or not page.results.get("data-ajax-post-url"):
+        raise SourceError("TalentBrew published India country facet/search endpoint unavailable")
+    endpoint = urljoin(base, page.results["data-ajax-post-url"])
+    facet = page.india
+    jobs, seen, total, number = [], set(), None, 1
+    http.partial_jobs, http.application_cache = jobs, {}
+    http.progress_source, http.seen_count = endpoint, 0
+    while True:
+        payload = {"Keywords": "", "Location": "", "CurrentPage": number, "RecordsPerPage": 15,
+                   "SearchType": int(page.results["data-search-type"]), "SortCriteria": 1,
+                   "SortDirection": 1, "SearchResultsModuleName": page.results["data-search-results-module-name"],
+                   "RefinedKeywords": [], "FacetFilters": [{
+                       "ID": facet["data-id"], "FacetType": 2, "Count": int(facet["data-count"]),
+                       "Display": "India", "IsApplied": True, "FieldName": ""}]}
+        response = http.json(endpoint, payload)
+        page = TalentBrewPage(response["results"])
+        count = int(page.results["data-total-job-results"])
+        pages = int(page.results["data-total-pages"])
+        if number == 1 and count != int(facet["data-count"]):
+            raise SourceError("TalentBrew country facet total/filter mismatch")
+        if (total is not None and count != total) or int(page.results["data-current-page"]) != number:
+            raise SourceError("TalentBrew total/page changed during enumeration")
+        total = count
+        if total > 5000 or pages > 100:
+            raise SourceError("TalentBrew inventory exceeds safety limit")
+        http.enumerated = total
+        if not page.job_links and len(seen) < total:
+            raise SourceError("TalentBrew pagination ended early")
+        for identifier, link, title in page.job_links:
+            if identifier in seen:
+                raise SourceError("TalentBrew repeated job/page")
+            seen.add(identifier)
+            http.seen_count = len(seen)
+            if not title:
+                raise SourceError("TalentBrew exact listing title unavailable")
+            if not potential_role(title):
+                continue
+            url = urljoin(base, link)
+            final, content = http.get(url)
+            records = [structured_job(company, value, final) for script in Page(content).scripts
+                       for value in job_postings(script)]
+            matches = [j for j in records if j.job_id == identifier and j.title == text(title)]
+            if len(matches) != 1 or canonical(final) != canonical(url):
+                raise SourceError("TalentBrew listing/detail identity mismatch")
+            job = matches[0]
+            if (job.country or "").upper() not in ("IN", "IND", "INDIA"):
+                raise SourceError("TalentBrew India country filter returned foreign/unknown country")
+            job.source_kind = "talentbrew"
+            http.application_cache[job.job_id] = (final, content)
+            jobs.append(job)
+        if number >= pages:
+            break
+        number += 1
+    if len(seen) != total:
+        raise SourceError("TalentBrew unique listing count mismatch")
+    return jobs, endpoint
+
+
+def stated_experience(minimum, maximum):
+    if minimum is None:
+        return None
+    if type(minimum) not in (int, float) or minimum < 0 or minimum % 1 != 0:
+        raise SourceError("Published minimum experience is not a nonnegative integer")
+    minimum = int(minimum)
+    if maximum is not None:
+        if type(maximum) not in (int, float) or maximum < minimum or maximum % 1 != 0:
+            raise SourceError("Published experience range is invalid")
+        maximum = int(maximum)
+        return "{} to {} years of professional experience".format(minimum, maximum)
+    return "Minimum {} years of professional experience".format(minimum)
+
+
+def sharechat(company, http):
+    endpoint = "https://sharechat.com/api/careersList"
+    jobs, seen, tokens, total, token = [], set(), set(), None, None
+    http.partial_jobs, http.progress_source, http.seen_count = jobs, endpoint, 0
+    while True:
+        params = {"limit": 100}
+        if token:
+            params["offsetToken"] = token
+        data = http.json(endpoint + "?" + urlencode(params))["data"]
+        rows = [row for group in data["careersList"] for row in group["data"]]
+        count = data["count"]
+        if type(count) is not int or count < 0 or count > 10000:
+            raise SourceError("ShareChat inventory count invalid")
+        if total is not None and count != total:
+            raise SourceError("ShareChat inventory total changed")
+        total = count
+        http.enumerated = total
+        for row in rows:
+            identifier = str(row["requisitionId"])
+            if identifier in seen:
+                raise SourceError("ShareChat repeated requisition/page")
+            seen.add(identifier)
+            http.seen_count = len(seen)
+            context = {"pageType": "jd", "cvSource": "careers", "reqId": row["requisitionId"],
+                       "requester": {"id": "", "code": "", "name": ""}, "page": "careers",
+                       "bufilter": -1, "customFields": {}}
+            encoded = base64.b64encode(json.dumps(context, separators=(",", ":")).encode()).decode()
+            url = "https://sharechat.mynexthire.com/employer/jobs?" + urlencode({"src": "careers", "p": encoded})
+            jobs.append(Job(company.name, identifier, row["requisitionTitle"], url,
+                            "; ".join(row["officeLocationNames"]), text(row.get("jobDescription") or ""),
+                            employment=row.get("employmentType"),
+                            required_qualifications=stated_experience(row.get("yrsOfExpMin"), row.get("yrsOfExpMax")),
+                            source_kind="sharechat",
+                            verification_url="https://sharechat.prod.us1.mynexthire.io/d17/careers/requisition/object"))
+        if data.get("hasNext") is False:
+            break
+        if data.get("hasNext") is not True:
+            raise SourceError("ShareChat terminal pagination flag unavailable")
+        token = data.get("offsetToken")
+        if not isinstance(token, str) or not token or token in tokens or not rows or len(tokens) >= 100:
+            raise SourceError("ShareChat pagination token/progress invalid")
+        tokens.add(token)
+    if len(seen) != total:
+        raise SourceError("ShareChat unique listing count mismatch")
+    return jobs, endpoint
+
+
+def hydrated_data(raw, key):
+    match = re.search(r"AF_initDataCallback\(\{key:\s*['\"]" + re.escape(key)
+                      + r"['\"],.{0,100}?data:", raw)
+    if not match:
+        raise SourceError("Google public hydrated data unavailable: " + key)
+    try:
+        return json.JSONDecoder().raw_decode(raw[match.end():].lstrip())[0]
+    except json.JSONDecodeError as exc:
+        raise SourceError("Google public hydrated data is not JSON") from exc
+
+
+def google(company, http):
+    jobs, seen, visited, total = [], set(), set(), None
+    url = company.career_url
+    http.partial_jobs, http.discovery_errors = jobs, []
+    http.progress_source, http.seen_count = url, 0
+    missing_employment = 0
+    while True:
+        if url in visited or len(visited) >= 100:
+            raise SourceError("Google repeated page or pagination safety limit")
+        visited.add(url)
+        final, raw = http.get(url)
+        page = Page(raw)
+        data = hydrated_data(raw, "ds:1")
+        if (not isinstance(data, list) or len(data) < 4 or type(data[2]) is not int
+                or not isinstance(data[0], list) or not 0 <= data[2] <= 2000):
+            raise SourceError("Google hydrated search schema/count changed")
+        if total is not None and total != data[2]:
+            raise SourceError("Google inventory total changed")
+        total = data[2]
+        http.enumerated = total
+        base = urljoin(final, page.base or final)
+        links = {}
+        for link in page.links:
+            target = urljoin(base, link)
+            identity = re.search(r"/jobs/results/(\d+)(?:[-/]|$)", urlsplit(target).path)
+            if identity:
+                links[identity.group(1)] = target
+        for row in data[0]:
+            if not isinstance(row, list) or len(row) < 11 or not isinstance(row[0], str):
+                raise SourceError("Google hydrated job schema changed")
+            identifier, title = row[:2]
+            if identifier in seen or identifier not in links:
+                raise SourceError("Google repeated ID or published detail link unavailable")
+            seen.add(identifier)
+            http.seen_count = len(seen)
+            description = " ".join(text(row[i][1]) for i in (10, 3, 4)
+                                   if isinstance(row[i], list) and len(row[i]) > 1 and row[i][1])
+            locations = row[9]
+            countries = {location[5] for location in locations if len(location) > 5}
+            required = (text(row[19][1]) if len(row) > 19 and isinstance(row[19], list)
+                        and len(row[19]) > 1 else None)
+            job = Job(company.name, identifier, title, canonical(links[identifier]),
+                      "; ".join(location[0] for location in locations), description,
+                      country=next(iter(countries)) if len(countries) == 1 else None,
+                      required_qualifications=required, source_kind="google")
+            if admissible(job):
+                job.rejection = None
+            if job.rejection == "Full-time employment unavailable":
+                missing_employment += 1
+            jobs.append(job)
+        if len(seen) == total:
+            break
+        if not data[0] or len(seen) > total:
+            raise SourceError("Google unique count mismatch or early end")
+        number = int(dict(parse_qsl(urlsplit(url).query)).get("page", "1")) + 1
+        following = {urljoin(base, link) for link in page.links
+                     if urlsplit(urljoin(base, link)).path.rstrip("/") == urlsplit(company.career_url).path.rstrip("/")
+                     and dict(parse_qsl(urlsplit(link).query)).get("page") == str(number)
+                     and dict(parse_qsl(urlsplit(link).query)).get("location") == "India"}
+        if len(following) != 1:
+            raise SourceError("Google published next page unavailable before total reached")
+        url = following.pop()
+    if missing_employment:
+        http.discovery_failure_kind = "source_metadata_unavailable"
+        http.discovery_errors.append(
+            "Google India inventory fully enumerated, but {} otherwise-in-scope roles have no explicit "
+            "full-time employment field/filter; numeric employment enums and timestamps were not inferred"
+            .format(missing_employment))
+    return jobs, company.career_url
+
+
+def oracle(company, http):
+    if not company.board or len(company.trusted_hosts) != 1:
+        raise SourceError("Oracle verified tenant/site configuration unavailable")
+    api = "https://" + company.trusted_hosts[0]
+    final = company.career_url
+    http.allowed(api)
+    endpoint = api + "/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+    def search(offset, facet=None):
+        params = "siteNumber={},facetsList={},limit={},offset={}".format(
+            company.board, "NONE" if facet else "LOCATIONS", 100 if facet else 25, offset)
+        if facet:
+            params += ",selectedLocationsFacet=" + str(facet) + ",sortBy=POSTING_DATES_DESC"
+        data = http.json(endpoint + "?" + urlencode({
+            "onlyData": "true", "expand": "requisitionList.secondaryLocations", "finder": "findReqs;" + params}))
+        if len(data.get("items", [])) != 1:
+            raise SourceError("Oracle search response container changed")
+        return data["items"][0]
+    initial = search(0)
+    facets = [f for f in initial.get("locationsFacet", []) if f.get("Name") == "India"]
+    if len(facets) != 1:
+        raise SourceError("Oracle explicit India location facet unavailable")
+    facet = facets[0]
+    jobs, seen, offset, total, missing_employment = [], set(), 0, None, 0
+    http.partial_jobs, http.discovery_errors = jobs, []
+    http.progress_source, http.seen_count = endpoint, 0
+    while total is None or offset < total:
+        data = search(offset, facet["Id"])
+        count = data["TotalJobsCount"]
+        if (type(count) is not int or count < 0 or count > 10000
+                or data.get("SiteNumber") != company.board
+                or str(data.get("SelectedLocationsFacet")) != str(facet["Id"])
+                or data.get("Offset") != offset or data.get("SortBy") != "POSTING_DATES_DESC"):
+            raise SourceError("Oracle India filter/site/offset/sort contract mismatch")
+        if (total is not None and total != count) or (total is None and count != facet["TotalCount"]):
+            raise SourceError("Oracle India inventory total changed")
+        total = count
+        http.enumerated = total
+        rows = data.get("requisitionList")
+        if not isinstance(rows, list) or (not rows and offset < total):
+            raise SourceError("Oracle pagination schema changed or ended early")
+        for row in rows:
+            identifier = row["Id"]
+            if not isinstance(identifier, str) or not identifier.isdigit() or identifier in seen:
+                raise SourceError("Oracle invalid/repeated requisition ID")
+            seen.add(identifier)
+            http.seen_count = len(seen)
+            if not potential_role(row["Title"]):
+                continue
+            detail_url = api + "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?" + urlencode({
+                "expand": "all", "onlyData": "true",
+                "finder": 'ById;Id="' + identifier + '",siteNumber=' + company.board})
+            records = http.json(detail_url).get("items", [])
+            if len(records) != 1 or records[0].get("Id") != identifier or records[0].get("Title") != row["Title"]:
+                raise SourceError("Oracle listed/detail identity mismatch")
+            detail = records[0]
+            description = " ".join(text(detail.get(k) or "") for k in (
+                "ExternalDescriptionStr", "ExternalQualificationsStr", "ExternalResponsibilitiesStr"))
+            locations = [detail["PrimaryLocation"]] + [p["Name"] for p in detail.get("secondaryLocations", [])]
+            job = Job(company.name, identifier, detail["Title"],
+                      canonical(final.rstrip("/") + "/job/" + identifier), "; ".join(locations), description,
+                      employment=detail.get("JobSchedule"), posted=detail.get("ExternalPostedStartDate"),
+                      country=detail.get("PrimaryLocationCountry"), source_kind="oracle")
+            if admissible(job):
+                job.rejection = None
+            if detail.get("ExternalPostedEndDate") and expired(detail["ExternalPostedEndDate"]):
+                job.rejection = "Application deadline passed"
+            elif job.rejection == "Full-time employment unavailable":
+                missing_employment += 1
+            jobs.append(job)
+        offset += len(rows)
+    if len(seen) != total:
+        raise SourceError("Oracle unique listing count mismatch")
+    if missing_employment:
+        http.discovery_failure_kind = "source_metadata_unavailable"
+        http.discovery_errors.append(
+            "Oracle India inventory fully enumerated, but {} otherwise-in-scope detail records expose "
+            "JobSchedule=null/unavailable and no explicit full-time statement; employment was not inferred"
+            .format(missing_employment))
+    return jobs, endpoint
+
+
 def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
     http = http or Http(company, timeout)
     coverage = Coverage(company.name, "failed", company.career_url)
     if company.name == "Microsoft":
         coverage.scope = "targeted_keyword_queries"
-    elif company.kind == "smartrecruiters":
+    elif company.kind in ("smartrecruiters", "talentbrew"):
         coverage.scope = "india_country_filter"
+    elif company.kind in ("google", "oracle"):
+        coverage.scope = "india_location_query" if company.kind == "google" else "india_location_facet"
     try:
         if company.kind == "greenhouse":
             jobs, source = greenhouse(company, http, company.board)
@@ -1023,12 +1361,24 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         elif company.kind == "atlassian":
             jobs, source = atlassian(company, http)
             complete, errors = True, []
+        elif company.kind == "talentbrew":
+            jobs, source = talentbrew(company, http)
+            complete, errors = True, []
+        elif company.kind == "sharechat":
+            jobs, source = sharechat(company, http)
+            complete, errors = True, []
+        elif company.kind == "google":
+            jobs, source = google(company, http)
+            complete, errors = True, []
+        elif company.kind == "oracle":
+            jobs, source = oracle(company, http)
+            complete, errors = True, []
         else:
             jobs, source, complete, errors = portal(company, http, max_pages)
         errors.extend(getattr(http, "discovery_errors", []))
         if getattr(http, "discovery_errors", []):
             complete = False
-            coverage.failure_kind = "source_record_unavailable"
+            coverage.failure_kind = getattr(http, "discovery_failure_kind", "source_record_unavailable")
         coverage.source, coverage.errors = source, errors
         unique = {}
         urls = {}
@@ -1047,7 +1397,7 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
                 continue
             # Screen first, but never admit without a fresh live application check.
             try:
-                cached_page = None
+                cached_page = getattr(http, "application_cache", {}).get(job.job_id)
                 candidate = admissible(job)
                 if not candidate and job.rejection == "Full-time employment unavailable" and not job.employment:
                     cached_page = enrich_employment(job, http)

@@ -14,7 +14,7 @@ from job_tracker.eligibility import evaluate
 from job_tracker.models import Company, Coverage, Job, canonical, text
 from job_tracker.sources import (
     Http, SourceError, amazon, apple, ashby, atlassian, collect, eightfold, lever, smartrecruiters,
-    structured_job, verify, workday, microsoft_queries,
+    structured_job, verify, workday, microsoft_queries, google, oracle, sharechat, talentbrew,
 )
 from job_tracker.store import StateError, Store, run_lock
 
@@ -556,6 +556,121 @@ class SourceTests(unittest.TestCase):
             value = dict(posting, **change)
             with self.subTest(change=change), self.assertRaisesRegex(SourceError, "no explicit ID"):
                 structured_job(self.company, value, value["url"], candidate)
+
+    def test_talentbrew_country_filter_total_and_pagination_are_checked(self):
+        company = Company("Intuit", "https://jobs.intuit.com/search-jobs", "talentbrew")
+        seed = ('<section id="search-results" data-ajax-post-url="/search-jobs/resultspost" '
+                'data-search-type="5" data-search-results-module-name="Search Results"></section>'
+                '<input data-display="India" data-facet-type="2" data-id="1269750" data-count="2">')
+        def result(number, total=2):
+            return {"results": '<section id="search-results" data-total-job-results="{}" '
+                    'data-total-pages="2" data-current-page="{}" data-search-type="5" '
+                    'data-search-results-module-name="Search Results"></section>'
+                    '<a class="sr-item" data-job-id="{}" href="/job/{}" '
+                    'data-ui_object_detail="Accountant">Accountant</a>'.format(total, number, number, number)}
+        http = PagesHttp(company, [seed, result(1), result(2)])
+        talentbrew(company, http)
+        self.assertEqual(http.seen_count, 2)
+        self.assertEqual(http.calls[1][1]["FacetFilters"][0]["ID"], "1269750")
+        with self.assertRaisesRegex(SourceError, "total/page changed"):
+            talentbrew(company, PagesHttp(company, [seed, result(1), result(2, 3)]))
+
+    def test_talentbrew_checks_the_actual_id_bound_application(self):
+        company = replace(self.company, trusted_hosts=("intuit.avature.net",))
+        candidate = job(source_kind="talentbrew")
+        posting = {"@type": "JobPosting", "identifier": "123", "title": candidate.title}
+        raw = ('<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+               '<a href="https://intuit.avature.net/externalCareers/JobApplication?pipelineId=123">Apply Now</a>')
+        self.assertTrue(verify(candidate, FakeHttp(company, page="<h1>Software Engineer II</h1>"),
+                               cached_page=(candidate.url, raw)))
+        self.assertFalse(verify(candidate, FakeHttp(company, page="<h1>Software Engineer II</h1>"),
+                                cached_page=(candidate.url, raw.replace("pipelineId=123", "pipelineId=124"))))
+
+    def test_google_total_checked_hydration_does_not_infer_employment_or_dates(self):
+        company = next(c for c in COMPANIES if c.name == "Google")
+        def page(identifier, number, trailing=True):
+            row = [None] * (21 if trailing else 20)
+            row[0:2] = [identifier, "Software Engineer II"]
+            row[3] = [None, "Build software services"]
+            row[4] = row[19] = [None, "3 years of software development experience"]
+            row[9] = [["Bengaluru, India", [], "Bengaluru", "", "", "IN"]]
+            row[10] = [None, "Develop backend services"]
+            row[12] = [1796000000]
+            if trailing:
+                row[20] = 2
+            data = [[row], None, 2, 1]
+            next_link = ('<a href="' + company.career_url + '&amp;page=2"></a>') if number == 1 else ""
+            return ("<script>AF_initDataCallback({key:'ds:1',hash:'1',data:" + json.dumps(data) +
+                    ",sideChannel:{}});</script><a href=\"/about/careers/applications/jobs/results/" +
+                    identifier + "-software-engineer\"></a>" + next_link)
+        result = collect(company, http=PagesHttp(company, [page("123", 1), page("124", 2, False)]))
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 2, 0))
+        self.assertEqual(result.failure_kind, "source_metadata_unavailable")
+        self.assertTrue(all(j.employment is None and j.posted is None for j in result.jobs))
+        self.assertIn("no explicit full-time", result.errors[0])
+        repeated = collect(company, http=PagesHttp(company, [page("123", 1), page("123", 2)]))
+        self.assertEqual((repeated.status, repeated.seen, repeated.eligible), ("incomplete", 1, 0))
+        self.assertIn("repeated ID", repeated.errors[0])
+
+    def test_oracle_pagination_requires_exact_progress_and_unique_total(self):
+        company = next(c for c in COMPANIES if c.name == "Oracle")
+        initial = {"items": [{"locationsFacet": [{"Name": "India", "Id": 7, "TotalCount": 2}]}]}
+        def page(offset, identifier):
+            return {"items": [{"TotalJobsCount": 2, "SiteNumber": company.board, "SelectedLocationsFacet": "7",
+                               "Offset": offset, "SortBy": "POSTING_DATES_DESC",
+                               "requisitionList": [{"Id": identifier, "Title": "Accountant"}]}]}
+        http = FakeHttp(company, [initial, page(0, "123"), page(1, "124")])
+        oracle(company, http)
+        self.assertEqual(http.seen_count, 2)
+        with self.assertRaisesRegex(SourceError, "repeated requisition"):
+            oracle(company, FakeHttp(company, [initial, page(0, "123"), page(1, "123")]))
+
+    def test_oracle_counted_india_inventory_keeps_missing_schedule_explicit(self):
+        company = next(c for c in COMPANIES if c.name == "Oracle")
+        initial = {"items": [{"locationsFacet": [{"Name": "India", "Id": 7, "TotalCount": 1}]}]}
+        listed = {"items": [{"TotalJobsCount": 1, "SiteNumber": company.board, "SelectedLocationsFacet": "7",
+                             "Offset": 0, "SortBy": "POSTING_DATES_DESC", "requisitionList": [
+                                 {"Id": "123", "Title": "Software Engineer II"}]}]}
+        detail = {"items": [{"Id": "123", "Title": "Software Engineer II", "PrimaryLocation": "India",
+                              "PrimaryLocationCountry": "IN",
+                              "ExternalDescriptionStr": job().description.replace("Full-time.", ""),
+                              "JobSchedule": None}]}
+        result = collect(company, http=FakeHttp(company, [initial, listed, detail]))
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 1, 0))
+        self.assertEqual(result.failure_kind, "source_metadata_unavailable")
+        self.assertIn("JobSchedule=null", result.errors[0])
+        broken = json.loads(json.dumps(listed))
+        broken["items"][0]["SelectedLocationsFacet"] = "8"
+        with self.assertRaisesRegex(SourceError, "contract mismatch"):
+            oracle(company, FakeHttp(company, [initial, broken]))
+
+    def test_sharechat_terminal_count_published_capacity_and_no_created_posting_date(self):
+        company = next(c for c in COMPANIES if c.name == "ShareChat")
+        row = {"requisitionId": 123, "requisitionTitle": "Software Engineer II",
+               "officeLocationNames": ["Bangalore"], "employmentType": "Full-time",
+               "yrsOfExpMin": 3, "yrsOfExpMax": 6, "createdDate": "2026-01-01",
+               "approvedDate": "2026-02-01"}
+        inventory = {"data": {"careersList": [{"data": [row]}], "count": 1, "hasNext": False}}
+        detail = {"status": 200, "data": {"activeApplicationCount": 1, "maxActiveApplication": 10,
+                  "reqDetailsBO": {"reqId": 123, "reqTitle": row["requisitionTitle"],
+                                   "requisitionPublished": True, "jdDisplay": job().description,
+                                   "expMin": 3, "expMax": 6, "locationList": [{"office": "Bangalore"}]}}}
+        result = collect(company, http=FakeHttp(company, [inventory, detail], "<html>Public application</html>"))
+        self.assertEqual((result.status, result.seen, result.eligible), ("complete", 1, 1))
+        self.assertIsNone(result.jobs[0].posted)
+        detail["data"]["maxActiveApplication"] = 1
+        self.assertFalse(verify(result.jobs[0], FakeHttp(company, [detail])))
+        detail["data"]["maxActiveApplication"] = 10
+        detail["data"]["reqDetailsBO"]["requisitionPublished"] = False
+        self.assertFalse(verify(result.jobs[0], FakeHttp(company, [detail])))
+        changed = json.loads(json.dumps(inventory))
+        changed["data"].update(count=2, hasNext=False)
+        with self.assertRaisesRegex(SourceError, "count mismatch"):
+            sharechat(company, FakeHttp(company, [changed]))
+        for minimum in (False, 1.5, float("inf"), float("nan")):
+            changed["data"]["careersList"][0]["data"][0]["yrsOfExpMin"] = minimum
+            with self.assertRaisesRegex(SourceError, "minimum experience"):
+                sharechat(company, FakeHttp(company, [changed]))
 
     def test_workday_custom_country_facet_not_unrelated_india_value(self):
         company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")

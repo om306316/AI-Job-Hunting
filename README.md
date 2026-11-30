@@ -128,18 +128,35 @@ potentially relevant software titles after excluding clearly unwanted titles.
 API enumeration counts include excluded roles; zero eligible jobs does not
 mean zero listed jobs or prove that missing level/employment metadata is known.
 
+Intuit uses TalentBrew's published India **country facet**, not the keyword
+search for "India": totals, unique IDs and every page are checked before
+completion, followed by exact JSON-LD identity/country and the matching
+Avature application pipeline. ShareChat uses its published `careersList`
+count/offsetToken/hasNext contract and MyNextHire's public exact-ID description,
+published flag and application-capacity response. Created/approved timestamps
+are not posting dates.
+
+Google's hydrated India inventory is read as JSON, with published detail/next
+links and checked totals/unique IDs. Optional trailing fields are allowed, but
+numeric employment enums and timestamps are **never interpreted** as full-time
+or posted dates. Oracle uses the employer-published `eeho.fa.us2.oraclecloud.com`
+HCM tenant and `CX_45001` site, a discovered India location facet, checked
+offsets/totals and exact matching public detail records. Its legacy `/jobs/`
+redirect can show planned maintenance independently of the public API; API
+failures remain explicit. Missing full-time metadata on otherwise eligible
+Google/Oracle roles keeps coverage incomplete, even after full enumeration.
+
 Remaining portals use read-only official HTML/JSON-LD discovery and published
-ATS links. Generic discovery honors HTML `<base>` links, including Google's.
+ATS links. Generic discovery honors HTML `<base>` links.
 Generic HTML discovery follows a bounded set of career/detail links but
 **always marks coverage incomplete**, because server HTML cannot prove that a
 JavaScript portal's full inventory was retrieved.
 
-The exact current discovery pages are retained for Meta, Google, Netflix, Uber,
-Oracle, Intuit, LinkedIn, ServiceNow, PhonePe, Flipkart, ShareChat, Delhivery and
-Rippling. Public investigation identified Oracle's Fusion frontend, PhonePe's
-Gatsby jobs page, ShareChat's MyNextHire application links, Delhivery's Darwinbox
-tenant and Rippling's paginated search frontend, but a complete tested inventory
-reader is not yet available for these portals. Postman's current open-positions
+The exact current discovery pages are retained for Meta, Netflix, Uber,
+LinkedIn, Flipkart, Delhivery and Rippling. Public investigation identified
+Delhivery's Darwinbox tenant and Rippling's paginated search frontend, but a
+complete verified inventory reader is not yet available for these portals.
+Postman's current open-positions
 page has a confirmed TLS handshake failure. Confluent redirects to IBM, and
 Zomato redirects to Eternal's hiring philosophy page; those parent-company
 pages are not accepted as verified inventories for the requested brands.
