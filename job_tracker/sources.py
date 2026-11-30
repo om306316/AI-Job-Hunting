@@ -245,6 +245,7 @@ def job_postings(value):
 
 
 def structured_job(company, value, page_url, expected_job=None):
+    title = text(value["title"])
     identifier = value.get("identifier")
     if isinstance(identifier, dict):
         identifier = identifier.get("value")
@@ -253,13 +254,15 @@ def structured_job(company, value, page_url, expected_job=None):
         position = dict(parse_qsl(urlsplit(expected_job.verification_url).query)).get("position_id")
         if position:
             identities.append(position)
+    expected_urls = {canonical(expected_job.url)} if expected_job else set()
+    if expected_job and expected_job.source_kind == "greenhouse":
+        if expected_job.verification_url:
+            expected_urls.add(canonical(expected_job.verification_url))
+        if employer_host(urlsplit(page_url).hostname, urlsplit(company.career_url).hostname):
+            expected_urls.add(canonical(page_url))
     if not identifier and expected_job and (
-            canonical(value.get("url") or page_url) in {
-                canonical(expected_job.url),
-                canonical(expected_job.verification_url)
-                if expected_job.source_kind == "greenhouse" and expected_job.verification_url
-                else canonical(expected_job.url)}
-            and value.get("title") == expected_job.title
+            canonical(value.get("url") or page_url) in expected_urls
+            and title == expected_job.title
             and any(re.search(r"(?<![A-Za-z0-9])" + re.escape(identity)
                               + r"(?![A-Za-z0-9])", page_url) for identity in identities)):
         identifier = expected_job.job_id
@@ -289,7 +292,7 @@ def structured_job(company, value, page_url, expected_job=None):
     employment = value.get("employmentType")
     if isinstance(employment, list):
         employment = ", ".join(employment)
-    return Job(company.name, str(identifier), value["title"],
+    return Job(company.name, str(identifier), title,
                canonical(value.get("url") or page_url), "; ".join(rendered),
                text(value.get("description", "")), employment=employment,
                posted=value.get("datePosted"), updated=value.get("dateModified"),
@@ -649,9 +652,11 @@ def eightfold(company, http, query=""):
         http.enumerated = total
         if not rows and offset < total:
             raise SourceError("Eightfold pagination ended early")
+        if rows and all(row["id"] in seen for row in rows):
+            raise SourceError("Eightfold repeated page")
         for row in rows:
             if row["id"] in seen:
-                raise SourceError("Eightfold repeated page")
+                continue
             seen.add(row["id"])
             http.query_seen = seen
             http.seen_count = len(seen)

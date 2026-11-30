@@ -364,6 +364,21 @@ class SourceTests(unittest.TestCase):
         with self.assertRaises(SourceError):
             Http(company).allowed("https://another.eightfold.ai/careers")
 
+    def test_eightfold_overlap_deduplicates_but_still_requires_total_and_progress(self):
+        company = replace(self.company, kind="eightfold", board="example.com")
+        config = '<script>window._EF_GROUP_ID = "example.com";</script>'
+        rows = [{"id": i, "name": "Accountant"} for i in range(3)]
+        def page(values):
+            return {"data": {"count": 3, "sortBy": "timestamp", "positions": values}}
+        http = FakeHttp(company, [page(rows[:2]), page(rows[1:])], config)
+        eightfold(company, http)
+        self.assertEqual(http.seen_count, 3)
+        self.assertIn("start=2", http.calls[-1][0])
+        with self.assertRaisesRegex(SourceError, "repeated page"):
+            eightfold(company, FakeHttp(company, [page(rows[:2]), page(rows[:2])], config))
+        with self.assertRaisesRegex(SourceError, "count mismatch"):
+            eightfold(company, FakeHttp(company, [page(rows[:1]), page(rows[:2])], config))
+
     def test_microsoft_keyword_union_stops_on_rate_limit(self):
         company = replace(self.company, name="Microsoft", kind="eightfold", board="example.com")
         row = {"id": 555, "displayJobId": "123", "name": "Software Engineer II"}
@@ -528,6 +543,19 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(verify(candidate, FakeHttp(self.company,[detail],"<html>Public job shell</html>")))
         detail["active"] = False
         self.assertFalse(verify(candidate, FakeHttp(self.company,[detail],"<html>Public job shell</html>")))
+
+    def test_greenhouse_redirected_employer_schema_requires_exact_url_id_and_title(self):
+        candidate = job(title="Software Engineer II & Platform", source_kind="greenhouse",
+                        verification_url="https://job-boards.greenhouse.io/example/jobs/123")
+        url = "https://example.com/careers/software-engineer-123/"
+        posting = {"@type": "JobPosting", "title": candidate.title.replace("&", "&amp;"), "url": url,
+                   "directApply": True, "employmentType": "FULL_TIME"}
+        raw = '<script type="application/ld+json">' + json.dumps(posting) + '</script>'
+        self.assertTrue(verify(candidate, FakeHttp(self.company), cached_page=(url, raw)))
+        for change in ({"title": "Different Engineer"}, {"url": url.replace("123", "1234")}):
+            value = dict(posting, **change)
+            with self.subTest(change=change), self.assertRaisesRegex(SourceError, "no explicit ID"):
+                structured_job(self.company, value, value["url"], candidate)
 
     def test_workday_custom_country_facet_not_unrelated_india_value(self):
         company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")

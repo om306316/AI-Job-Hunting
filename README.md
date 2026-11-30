@@ -79,6 +79,8 @@ incorrectly returns zero on that API and must not be substituted.
 Greenhouse verification resolves the live hosted job route instead of trusting
 obsolete custom search URLs. Where the employer publishes a Greenhouse
 application widget, its actual matching-ID application form is checked.
+Employer-hosted redirect aliases can join ID-less JSON-LD only with an exact
+ID token in the reached URL and an exact, HTML-entity-decoded title.
 Exact matching JobPosting `directApply: true` also supports legitimate
 JavaScript-rendered application pages without inventing a visible form.
 
@@ -87,6 +89,9 @@ Workday requests share a two-second platform-wide pacing gate and bounded
 with bounded exponential backoff and jitter otherwise. These controls reduce
 self-induced bursts, but cannot promise access from a datacenter IP or turn
 an incomplete portal into complete coverage.
+Eightfold overlapping rows are deduplicated without discarding later rows;
+a fully repeated page, changed count, early end or unique-total mismatch
+still prevents complete coverage.
 **Amazon's official search API** was read live;
 `country=IND` is the verified India filter (the similarly named `country[]`
 parameter does not filter correctly). These adapters check pagination/counts,
