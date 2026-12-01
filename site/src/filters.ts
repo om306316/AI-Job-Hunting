@@ -3,6 +3,7 @@ import { officialDate } from "./dates";
 export type JobFilters = { company: string; location: string; postedDays: number };
 type FilterableJob = { company: string; location: string; posted?: string };
 export const emptyFilters = (): JobFilters => ({ company: "", location: "", postedDays: 0 });
+export const currentOpeningTitle = (title: string): boolean => !/\bdata[\s-]*engineer(?:s|ing)?\b/i.test(title);
 
 export function indiaDay(timestamp: number = Date.now()): string {
   return new Intl.DateTimeFormat("en-CA", {

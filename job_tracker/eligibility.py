@@ -1,7 +1,7 @@
 import re
 from typing import Optional
 
-from .models import Job
+from .models import Job, data_engineering_title
 from .profile import classify, score
 
 
@@ -53,7 +53,7 @@ FINANCIAL_RANKS = frozenset((
 
 def potential_role(title):
     masked = re.sub(r"\bmember (?:of )?technical staff\b", "software engineer", title, flags=re.I)
-    return bool(SOFTWARE.search(title) and re.search(
+    return bool(not data_engineering_title(title) and SOFTWARE.search(title) and re.search(
         r"engineer|developer|\bsde|\bmts\b|technical staff", title, re.I)
         and not EXCLUDED.search(masked) and not SPECIALTY.search(title))
 

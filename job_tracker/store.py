@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .digest import render
 from .eligibility import evaluate
-from .models import Coverage, Job, now
+from .models import Coverage, Job, data_engineering_title, now
 
 
 class StateError(RuntimeError):
@@ -137,7 +137,8 @@ class Store:
                 seen = set()
                 for job in coverage.jobs:
                     seen.add(job.job_id)
-                    eligible = job.verified and job.tier == "confirmed" and not job.rejection
+                    eligible = (job.verified and job.tier == "confirmed" and not job.rejection
+                                and not data_engineering_title(job.title))
                     data = json.dumps(job.data(), ensure_ascii=False)
                     self.db.execute("""
                         INSERT INTO jobs(company,job_id,url,data,first_discovered,last_checked,
@@ -244,13 +245,19 @@ class Store:
         rows = self.db.execute("""SELECT j.data FROM jobs j JOIN runs r ON j.last_checked=r.finished
                                   WHERE r.id=? AND j.active=1""", (latest["id"],))
         return [data for data in (json.loads(row["data"]) for row in rows)
-                if data.get("verified") and data.get("tier") == "needs_review"]
+                if data.get("verified") and data.get("tier") == "needs_review"
+                and not data_engineering_title(data["title"])]
 
     def claim(self, identifier):
         with self.db:
             row = self.db.execute("SELECT * FROM outbox WHERE id=?", (identifier,)).fetchone()
             if not row or row["status"] != "pending":
                 raise StateError("Only a pending digest can be claimed")
+            members = self.db.execute("""SELECT j.data FROM jobs j JOIN outbox_jobs o
+                                        ON j.company=o.company AND j.job_id=o.job_id
+                                        WHERE o.digest_id=?""", (identifier,))
+            if any(data_engineering_title(json.loads(item["data"])["title"]) for item in members):
+                raise StateError("Pending digest contains excluded Data Engineer titles; refresh before delivery")
             self._set_state(identifier, "sending")
             return json.loads(row["payload"])
 

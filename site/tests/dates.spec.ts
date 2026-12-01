@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { newestFirst, officialDate, openingDate } from "../src/dates";
-import { emptyFilters, jobLocations, matchesJobFilters } from "../src/filters";
+import { currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters } from "../src/filters";
+
+test("current openings exclude data-engineering titles but not software data-platform roles", () => {
+  for (const title of ["Data Engineer", "Senior Data Engineer", "Data-Engineer II", "Software Engineer, Data Engineering"]) {
+    expect(currentOpeningTitle(title)).toBe(false);
+  }
+  expect(currentOpeningTitle("Software Engineer II, Data Platform")).toBe(true);
+});
 
 test("official dates normalize without accepting relative, ambiguous or invalid dates", () => {
   expect(officialDate("November  4, 2026")).toBe(Date.UTC(2026, 10, 4));

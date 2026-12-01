@@ -10,7 +10,7 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 from .digest import description
-from .models import Job
+from .models import Job, data_engineering_title
 from .profile import classify, score
 from .store import StateError
 
@@ -183,7 +183,7 @@ def snapshot(store):
         if not row["eligible"]:
             continue
         job = Job(**json.loads(row["data"]))
-        if not job.verified or job.tier != "confirmed":
+        if not job.verified or job.tier != "confirmed" or data_engineering_title(job.title):
             continue
         score(job)
         classify(job)

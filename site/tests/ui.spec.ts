@@ -1,6 +1,7 @@
 import { test, expect, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
+import { currentOpeningTitle } from "../src/filters";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
 const encode = (v: any): any => v === null ? {nullValue:null} : v instanceof Date ? {timestampValue:v.toISOString()} : typeof v === "boolean" ? {booleanValue:v} :
@@ -73,6 +74,7 @@ test("Opening closed now persists across refreshes without deleting jobs or appl
       applied:true,method,appliedAt:new Date("2025-01-01T00:00:00Z"),
       rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
     });
+
     await put("openingDismissals",method,{dismissedAt:new Date("2025-01-03T00:00:00Z")});
     history[method] = await application(method);
   }
@@ -114,6 +116,38 @@ test("Opening closed now persists across refreshes without deleting jobs or appl
     await expect(page.getByRole("button",{name:"Opening closed now",exact:true})).toHaveCount(0);
   }
   for (const method of ["direct","referral","both"]) expect(await application(method)).toEqual(history[method]);
+});
+test("Data Engineer titles disappear from openings while prior application history remains", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const fixture = {
+    company:"Synthetic title-scope fixture",location:"India",applyUrl:"https://example.com/fixture",
+    experience:"3 years",arrangement:"Unavailable",posted:"Unavailable",foundOn:"2026-12-01",
+    baseline:true,fit:"aligned",fitReasons:[],fitScore:40,skills:[],closed:false,
+    description:"Synthetic title-scope fixture, not a real opening.",
+  };
+  for (const [id,title] of [
+    ["data","Data Engineer II"],["data-history","Senior Data Engineer"],
+    ["software","Software Engineer II, Data Platform"],
+  ]) await put("trackerJobs",id,{...fixture,jobId:id,title});
+  await put("applications","data-history",{
+    applied:true,method:"both",appliedAt:new Date("2025-01-01T00:00:00Z"),
+    rejectionReceived:false,rejectedAt:null,
+  });
+  const original = await application("data-history");
+  await put("trackerMeta","status",{syncSchema:1,lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator('[data-job-id="software"]')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('[data-job-id="data"]')).toHaveCount(0);
+  for (const name of [/^Applied 1/,/^Referral applied 1/]) {
+    await page.getByRole("button",{name}).click();
+    await expect(page.locator('[data-job-id="data-history"]')).toBeVisible();
+  }
+  expect(await application("data-history")).toEqual(original);
 });
 test("Job Radar shares its visible mark with the browser favicon in both themes", async ({page}) => {
   await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
@@ -258,7 +292,8 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await put("privateConfig","owner",{email:"owner@example.com"});
   for (const [id, job] of Object.entries(seed.jobs)) await put("trackerJobs",id,job as Record<string,unknown>);
   await put("trackerMeta","status",seed.meta);
-  const entries = Object.entries(seed.jobs) as [string, any][];
+  const entries = (Object.entries(seed.jobs) as [string, any][])
+    .filter(([,job]) => currentOpeningTitle(job.title));
   const newJobs = entries.filter(([,j]) => !j.baseline && j.foundOn === seed.today);
   expect(newJobs.length).toBeGreaterThan(0);
   const [id, job] = newJobs[0];

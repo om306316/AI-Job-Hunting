@@ -1,5 +1,6 @@
 """Technology-fit signals only; no resume identity or employment history."""
 import re
+from .models import data_engineering_title
 
 SKILLS = (
     ("C#", r"(?<!\w)c#|c sharp", 12),
@@ -44,6 +45,9 @@ SEARCH_TERMS = (
 
 
 def score(job):
+    if data_engineering_title(job.title):
+        job.matched_skills, job.fit_score = [], 0
+        return
     content = job.title + " " + job.description
     matched = [(name, weight) for name, pattern, weight in SKILLS if re.search(pattern, content, re.I)]
     job.matched_skills = [name for name, _ in sorted(matched, key=lambda item: -item[1])]

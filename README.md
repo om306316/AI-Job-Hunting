@@ -73,6 +73,12 @@ and AI employers, with the same India/full-time/software-role/experience
 policy. Mastercard was already present; its inclusion does not imply that
 Workday's rate limit has been resolved.
 
+Data Engineer and Data Engineering titles are excluded from current openings,
+confirmed/review matching, technology-fit ranking and new digests. Software
+engineering roles on a data platform remain eligible when otherwise in scope;
+mentions of data engineers in a software role's description do not exclude it.
+Previously recorded applications and discovery/notification history are retained.
+
 Expedia Group, Walmart and Broadcom reuse the existing Expedia, Walmart Global
 Tech and VMware / Broadcom inventories. Dream Sports uses the already shared
 Dream11 group careers source without changing its historical state key.

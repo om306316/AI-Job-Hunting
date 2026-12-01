@@ -2,7 +2,7 @@ import html
 import re
 from datetime import datetime, timedelta, timezone
 
-from .models import canonical
+from .models import canonical, data_engineering_title
 from .profile import classify
 
 
@@ -27,6 +27,7 @@ def description(job):
 
 
 def render(jobs, date=None):
+    jobs = [job for job in jobs if not data_engineering_title(job.title)]
     if not jobs:
         return None
     jobs = sorted(jobs, key=rank)
