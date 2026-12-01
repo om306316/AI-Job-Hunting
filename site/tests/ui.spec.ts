@@ -1,4 +1,4 @@
-import { test, expect, type Route } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import { currentOpeningTitle } from "../src/filters";
@@ -15,6 +15,12 @@ async function application(id: string) {
   const response = await fetch(`${base}/applications/${id}`,{headers:{Authorization:"Bearer owner"}});
   if (!response.ok) throw new Error(await response.text());
   return (await response.json()).fields;
+}
+function statusButton(page: Page, id: string, method: string) {
+  const labels: Record<string,string> = {"not-applied":"Not applied",applied:"Applied",referral:"Referral applied",both:"Both"};
+  if (!labels[method]) throw new Error("Unknown synthetic application method: " + method);
+  return page.getByRole("group",{name:`Application status for ${id}`,exact:true})
+    .getByRole("button",{name:labels[method],exact:true});
 }
 test("open-only loading preserves closed direct/referral history and same-ID reopening", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
@@ -110,8 +116,26 @@ test("Remove listing is visible on desktop and mobile and persists without delet
     expect(applyBounds.width).toBeGreaterThanOrEqual(bounds.width);
     expect(applyBounds.x).toBeGreaterThanOrEqual(0);
     expect(applyBounds.x + applyBounds.width).toBeLessThanOrEqual(width);
+    const controls = old.getByRole("group",{name:"Application status for old-id",exact:true});
+    await expect(controls.getByRole("button")).toHaveCount(4);
+    await expect(controls.getByRole("combobox")).toHaveCount(0);
+    await expect(statusButton(page,"old-id","not-applied")).toHaveAttribute("aria-pressed","true");
+    for (const button of await controls.getByRole("button").all()) {
+      const box = await button.boundingBox();
+      if (!box) throw new Error("Tracking button has no layout bounds");
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+    }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     await old.screenshot({path:path.join(screenshots,`remove-listing-${label}.png`),animations:"disabled"});
+    for (const theme of ["dark","light"]) {
+      if (await page.locator("html").getAttribute("data-theme") !== theme) {
+        await page.getByRole("button",{name:"Toggle color theme"}).click();
+      }
+      await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
+      await old.screenshot({path:path.join(screenshots,`status-buttons-${theme}-${label}.png`),animations:"disabled"});
+    }
   }
   await remove.click();
   await expect(old).toHaveCount(0);
@@ -224,7 +248,7 @@ test("legacy direct, referral and Both share one record and preserve history thr
     const row = page.locator(`[data-job-id="${id}"]`);
     await expect(row.getByRole("link",{name:"Apply on official site ↗"})).toHaveAttribute("href","https://example.com/fixture");
     await expect(row.getByRole("link",{name:"Apply on official site ↗"})).toHaveAttribute("target","_blank");
-    await page.getByLabel(`Application status for ${id}`).selectOption(method);
+    await statusButton(page,id,method).click();
     await expect(row).toHaveCount(0);
     const saved = await application(id);
     expect(saved.method.stringValue).toBe(method === "applied" ? "direct" : method);
@@ -237,40 +261,42 @@ test("legacy direct, referral and Both share one record and preserve history thr
   await expect(page.locator(".job-row")).toHaveCount(3);
   await expect(page.locator('[data-job-id="both"]')).toHaveCount(1);
   await expect(page.locator('[data-job-id="legacy"]')).toHaveClass(/rejected/);
-  await expect(page.getByLabel("Application status for legacy")).toHaveValue("applied");
-  await page.getByLabel("Application status for legacy").focus();
-  await expect(page.getByLabel("Application status for legacy")).toBeFocused();
-  await page.getByLabel("Application status for legacy").selectOption("both");
+  await expect(statusButton(page,"legacy","applied")).toHaveAttribute("aria-pressed","true");
+  await statusButton(page,"legacy","applied").focus();
+  await expect(statusButton(page,"legacy","applied")).toBeFocused();
+  await statusButton(page,"legacy","both").press("Enter");
   await expect(referralTab).toHaveText("Referral applied 3");
   expect(await application("legacy")).toEqual({...original,method:{stringValue:"both"}});
   await page.getByRole("button",{name:"Undo",exact:true}).click();
-  await expect(page.getByLabel("Application status for legacy")).toHaveValue("applied");
+  await expect(statusButton(page,"legacy","applied")).toHaveAttribute("aria-pressed","true");
   expect(await application("legacy")).toEqual({...original,method:{stringValue:"direct"}});
-  await page.getByLabel("Application status for legacy").selectOption("both");
+  await statusButton(page,"legacy","both").click();
   await referralTab.click();
   await expect(page.locator(".job-row")).toHaveCount(3);
   await expect(page.locator('[data-job-id="both"]')).toHaveCount(1);
   await expect(page.locator('[data-job-id="direct"]')).toHaveCount(0);
   await expect(page.locator('[data-job-id="legacy"]')).toHaveClass(/rejected/);
-  await page.getByLabel("Application status for legacy").selectOption("referral");
+  await statusButton(page,"legacy","referral").click();
   await expect(directTab).toHaveText("Applied 2");
   expect(await application("legacy")).toEqual({...original,method:{stringValue:"referral"}});
   await page.reload();
   await referralTab.click();
-  await expect(page.getByLabel("Application status for legacy")).toHaveValue("referral");
-  await page.getByLabel("Application status for legacy").selectOption("both");
+  await expect(statusButton(page,"legacy","referral")).toHaveAttribute("aria-pressed","true");
+  await statusButton(page,"legacy","both").click();
   const legacy = page.locator('[data-job-id="legacy"]');
   await legacy.getByRole("button",{name:/Rejection received/}).click();
   await expect(legacy).not.toHaveClass(/rejected/);
   // Method undo must not restore an outcome changed independently afterward.
   await page.getByRole("button",{name:"Undo",exact:true}).click();
-  await expect(page.getByLabel("Application status for legacy")).toHaveValue("referral");
+  await expect(statusButton(page,"legacy","referral")).toHaveAttribute("aria-pressed","true");
   expect((await application("legacy")).rejectionReceived.booleanValue).toBe(false);
   expect((await application("legacy")).appliedAt).toEqual(original.appliedAt);
-  await page.getByLabel("Application status for legacy").selectOption("both");
-  await expect(page.getByLabel("Application status for legacy")).toBeEnabled();
+  await statusButton(page,"legacy","both").click();
+  await expect(statusButton(page,"legacy","both")).toBeEnabled();
   await expect.poll(async () => (await application("legacy")).method).toEqual({stringValue:"both"});
   const saved = await application("legacy");
+  await statusButton(page,"legacy","both").click();
+  expect(await application("legacy")).toEqual(saved);
   await page.setViewportSize({width:390,height:844});
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
   await expect(referralTab).toBeVisible();
@@ -283,13 +309,13 @@ test("legacy direct, referral and Both share one record and preserve history thr
   await page.screenshot({path:path.join(screenshots,"referral-methods-mobile.png"),animations:"disabled",fullPage:true});
   await page.setViewportSize({width:1440,height:1100});
   await page.screenshot({path:path.join(screenshots,"referral-methods-desktop.png"),animations:"disabled",fullPage:true});
-  await page.getByLabel("Application status for legacy").selectOption("not-applied");
+  await statusButton(page,"legacy","not-applied").click();
   await expect(legacy).toHaveCount(0);
   expect(await application("legacy")).toEqual({
     applied:{booleanValue:false},appliedAt:{nullValue:null},rejectionReceived:{booleanValue:false},rejectedAt:{nullValue:null},
   });
   await page.getByRole("button",{name:"Undo",exact:true}).click();
-  await expect(page.getByLabel("Application status for legacy")).toHaveValue("both");
+  await expect(statusButton(page,"legacy","both")).toHaveAttribute("aria-pressed","true");
   expect((await application("legacy")).method).toEqual(saved.method);
   const all = await (await fetch(`${base}/applications`,{headers:{Authorization:"Bearer owner"}})).json();
   expect(all.documents).toHaveLength(4);
@@ -335,11 +361,11 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await expect(page.locator(".job-row")).toHaveCount(entries.length);
   expect(await page.locator("h2").allTextContents()).toEqual(expect.arrayContaining([
     expect.stringContaining("New openings for today"),expect.stringContaining("Strong fits"),expect.stringContaining("Other openings aligning")]));
-  await page.getByLabel(`Application status for ${job.jobId}`).selectOption("applied");
+  await statusButton(page,job.jobId,"applied").click();
   await expect(page.locator(`[data-job-id="${job.jobId}"]`)).toHaveCount(0);
   await page.getByRole("button",{name:"Undo",exact:true}).click();
   await expect(page.locator(`[data-job-id="${job.jobId}"]`)).toHaveCount(1);
-  await page.getByLabel(`Application status for ${job.jobId}`).selectOption("applied");
+  await statusButton(page,job.jobId,"applied").click();
   await page.getByRole("button",{name:/^Applied \d/}).click();
   await expect(page.locator(".job-row")).toHaveCount(1);
   await expect(page.locator(".date-cell")).toContainText("IST");
@@ -354,7 +380,7 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await page.screenshot({path:path.join(screenshots,"applied-desktop.png"), animations:"disabled"});
   await page.getByRole("button",{name:/Rejection received/}).click();
   await expect(page.locator(".job-row")).not.toHaveClass(/rejected/);
-  await page.getByLabel(`Application status for ${job.jobId}`).selectOption("not-applied");
+  await statusButton(page,job.jobId,"not-applied").click();
   await page.getByRole("button",{name:/^Jobs \d/}).click();
   await page.locator(".toast").getByRole("button",{name:"Dismiss notification"}).click();
   await expect(section.locator(".job-row")).toHaveCount(newJobs.length);
@@ -443,8 +469,8 @@ test("each section is newest first, discovery fallback is labelled, Applied uses
   }
   await expect(page.locator('[data-job-id="strong-fallback"] .date-cell')).toContainText("DISCOVERED");
   await expect(page.locator('[data-job-id="strong-fallback"] .date-cell')).toContainText("Official posting date unavailable");
-  await page.getByLabel("Application status for new-recent").selectOption("applied");
-  await page.getByLabel("Application status for new-old").selectOption("applied");
+  await statusButton(page,"new-recent","applied").click();
+  await statusButton(page,"new-old","applied").click();
   await page.getByRole("button",{name:/^Applied \d/}).click();
   await expect(page.locator(".job-row")).toHaveCount(2);
   expect(await page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(["new-old","new-recent"]);

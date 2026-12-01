@@ -843,8 +843,10 @@ site; missing roles on incomplete/failed sources are preserved. An absent role
 is closed only by complete inventory enumeration; applied rows remain accessible
 with their closed badge. Refresh is additive/idempotent and never deletes history.
 
-The application dropdown offers **Applied** (direct), **Referral applied**, and
-**Both**, separately from the official external Apply link. Both shares one
+The application-status buttons offer **Not applied**, **Applied** (direct),
+**Referral applied**, and **Both**, separately from the official external Apply
+link. The selected button is highlighted; selecting it again makes no write.
+Both shares one
 persistent record across the Applied and Referral applied tabs; legacy records
 default to direct applications. Changing the method preserves application
 timestamps and rejection outcomes. Resetting clears those fields, and Undo
@@ -853,7 +855,9 @@ referrers. The rejection toggle is reversible, with its own server timestamp and
 distinct styling. All dates/times are displayed in Asia/Kolkata. A toast offers
 Undo after application-status changes. Motion is limited to opacity/transforms,
 initial row animation is capped, and reduced-motion preferences disable it.
-Search, status selects and tabs support the keyboard; `/` focuses search.
+Search, status buttons and tabs support the keyboard; `/` focuses search.
+The shared light/dark palette uses blue accents and cool slate/navy surfaces,
+including the browser icon. Tracking buttons have at least 44px touch targets.
 Additional read-only Google viewers can be explicitly listed by an administrator
 in `privateConfig/viewers`, using an `emails` array of exact addresses. Both
 owner and viewers must have verified Google identities. Viewers can read Jobs,
@@ -875,7 +879,7 @@ never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
 Both application tabs retain search and newest-first application-time ordering.
 
-The owner-only **Remove listing** button appears above the tracking dropdown on
+The owner-only **Remove listing** button appears above the tracking buttons on
 each Jobs row, with a full-width, touch-sized control on desktop and mobile. It
 immediately removes that exact opening from the workspace's Jobs list. The separate `openingDismissals` record
 persists across reloads and normal tracker refreshes; a different job ID is not

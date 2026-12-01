@@ -349,7 +349,14 @@ function App() {
                 <div className="status-cell" role="cell">
                   {/^https:\/\//.test(job.applyUrl) && <a className="official-apply" href={job.applyUrl} target="_blank" rel="noopener noreferrer">Apply on official site ↗</a>}
                   {canEdit && tab === "jobs" && <button className="dismiss-opening" disabled={pending.has(job.id)} title="Hide this listing from Jobs. Undo is available; application and discovery history stay unchanged." onClick={() => dismissOpening(job)}>Remove listing</button>}
-                  {canEdit ? <label className="status-select"><span className="tracking-label">Mark in tracker</span><select aria-label={`Application status for ${job.jobId}`} value={!application?.applied ? "not-applied" : methodOf(application) === "direct" ? "applied" : methodOf(application)} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "not-applied" ? null : e.target.value === "applied" ? "direct" : e.target.value as Method)}><option value="not-applied">{application?.applied ? "Reset to not applied" : "Not applied"}</option><option value="applied">Applied</option><option value="referral">Referral applied</option><option value="both">Both</option></select></label> : <span className="viewer-status">{application?.applied ? methodLabel(methodOf(application)) : "Not applied"}</span>}
+                  {canEdit ? <div className="tracking-controls"><span className="tracking-label">Mark in tracker</span><div className="status-buttons" role="group" aria-label={`Application status for ${job.jobId}`}>
+                    {([null, "direct", "referral", "both"] as const).map(method => {
+                      const selected = method === null ? !application?.applied : !!application?.applied && methodOf(application) === method;
+                      return <button key={method || "not-applied"} type="button" aria-pressed={selected} disabled={pending.has(job.id)}
+                        title={method === null && application?.applied ? "Move back to Jobs and clear the tracked application and rejection status" : undefined}
+                        onClick={() => { if (!selected) update(job, method); }}>{method === null ? "Not applied" : methodLabel(method)}</button>;
+                    })}
+                  </div></div> : <span className="viewer-status">{application?.applied ? methodLabel(methodOf(application)) : "Not applied"}</span>}
                 </div>
               </article>;
             })}
