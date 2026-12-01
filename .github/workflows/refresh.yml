@@ -19,7 +19,7 @@ jobs:
       id-token: write
     env:
       JOB_TRACKER_FIREBASE_PROJECT: opening-room-om306316
-      JOB_TRACKER_OWNER_EMAIL: ${{ vars.JOB_TRACKER_OWNER_EMAIL }}
+      JOB_TRACKER_OWNER_EMAIL: ${{ secrets.JOB_TRACKER_OWNER_EMAIL }}
       JOB_TRACKER_REFRESH_MODE: cloud
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6

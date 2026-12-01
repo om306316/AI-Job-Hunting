@@ -488,11 +488,14 @@ around **09:00 Asia/Kolkata** (`30 3 * * *` UTC), with manual `workflow_dispatch
 An off-peak **09:47 Asia/Kolkata** backup (`17 4 * * *` UTC) retries a missed or
 failed morning refresh. GitHub schedules are best-effort and can be delayed or
 dropped; redundant cron entries improve resilience but are not an exact-time
-SLA or an independent scheduler. Only default `main` runs them. The repository and its
-`tracker-state` history branch must remain private.
+SLA or an independent scheduler. Only default `main` runs them. The owner has
+approved public visibility for this repository and its `tracker-state` branch,
+including historical tracker/notification state and existing logs/commit contact
+metadata. This does not make the Firebase workspace or application records public.
+Never commit credentials, private configuration or application/referral records.
 
 Before installing dependencies or authenticating to Google, scheduled runs read
-`refresh-success.json` from the durable private state branch. A successful site
+`refresh-success.json` from the durable state branch. A successful site
 refresh completed today at or after 09:00 IST makes the backup skip collection,
 authentication and writes. A pre-09:00 refresh does not suppress the morning
 refresh; manual dispatch always forces a refresh. The receipt is written only
@@ -506,7 +509,7 @@ receipt check as well, so queued triggers see the previous run's committed state
 The workflow uses keyless Google Workload Identity Federation, restricted to
 this repository's numeric ID, owner ID, `main` ref and exact refresh workflow.
 Its dedicated service account has only Cloud Datastore User. There is no JSON
-key, paid Firebase service or LLM at runtime. The private repository variable
+key, paid Firebase service or LLM at runtime. The masked repository secret
 `JOB_TRACKER_OWNER_EMAIL` supplies the intended owner without committing local
 delivery configuration.
 
@@ -531,7 +534,7 @@ Identity-token GET requests have two bounded retries for transient server errors
 permission denials are not retried. Exhausted authentication failures remain
 visible failures, with collected history still persisted for the next run.
 
-The site's cloud Refresh control opens the private GitHub Actions page.
+The site's cloud Refresh control opens the GitHub Actions page.
 Sign in to GitHub and choose **Run workflow**; the site cannot anonymously
 dispatch Actions or wake a PC. No GitHub token is embedded in the site.
 The old PC email automation is deliberately left unchanged until explicitly
@@ -540,11 +543,14 @@ PC's history diverge from the cloud history. Both can also update the site from
 different snapshots, including first-discovery dates; choose one authoritative
 refresh schedule rather than leaving both enabled indefinitely.
 
-GitHub Free private-repository Actions has a shared monthly included-minute
-budget. A 25-minute limit for both daily attempts bounds them at 1,550 minutes
-for 31 days; normally one full run and one short skip are expected. At the
+Standard GitHub-hosted runner usage is free for this public repository; this is
+not unlimited runtime, concurrency or storage. The existing 25-minute timeout
+still applies. Normally one full run and one short skip are expected: at the
 measured 15-minute refresh, a one-minute backup skip projects 496 minutes for
-31 days, before manual runs, rounding/cleanup and other workflows; check account usage.
+31 days, before manual runs, rounding/cleanup and other workflows. Two full
+25-minute attempts daily would total 1,550 minutes. Public schedules are disabled
+after 60 days without repository activity; successful daily `tracker-state`
+commits provide activity, but a long outage can still require manual re-enabling.
 Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
