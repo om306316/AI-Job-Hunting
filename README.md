@@ -98,7 +98,12 @@ Quadeye's published proxy omits upstream total/pagination sentinels, so remains
 incomplete even when its visible records can be read. Juspay's published
 global-flag feed has contradictory counts and no verified India enumeration.
 Myntra's Flutter portal and Navi's TurboHire portal lack a verified anonymous,
-tenant-bound complete inventory contract. Dream11's employer-published Lever
+tenant-bound complete inventory contract. Playwright renders Navi's 39-job list,
+but the normal HTTP client receives 401 from its observed inventory API and 403
+from the fresh anonymous bootstrap. Browser authorization is not transplanted
+into the cloud collector. Its literal `$GOOGLE_LD` template is reported as
+unavailable source metadata, not ignored as valid or empty JSON-LD.
+Dream11's employer-published Lever
 board returns 404 from its public API; no guessed replacement is accepted.
 
 **PhonePe** now uses its employer-published `PHONEPELIMITED` SmartRecruiters
@@ -187,9 +192,24 @@ LinkedIn, Flipkart, Delhivery and Rippling. Public investigation identified
 Delhivery's Darwinbox tenant and Rippling's paginated search frontend, but a
 complete verified inventory reader is not yet available for these portals.
 Postman's current open-positions
-page has a confirmed TLS handshake failure. Confluent redirects to IBM, and
-Zomato redirects to Eternal's hiring philosophy page; those parent-company
-pages are not accepted as verified inventories for the requested brands.
+page has a confirmed TLS handshake failure. Confluent's official redirect now
+publishes an IBM careers keyword search. Its observed public API supports an
+explicit India country filter and offset pagination; the reader checks exact
+hit totals, successful shards, stable counts and unique numeric requisition IDs.
+Generic IBM roles merely mentioning Confluent are excluded. This remains an
+`employer_published_keyword_query`, **not a complete Confluent brand inventory**.
+Search snippets never substitute for exact current job metadata or mandatory
+qualifications, and IBM's `Regular` employment label is not inferred as full-time.
+The normal client's observed JavaScript-disabled detail response cannot verify
+an application, even when the same detail renders in Playwright.
+
+Zomato's verified current seed is Eternal's official careers page. Its rendered
+page explicitly accepts employee referrals only and exposes no public
+requisition inventory; it is not reported as zero openings. Playwright also
+confirmed that the existing Broadcom and Forcepoint Workday boards and CXS
+routes are correct and render job/application controls locally. This does not
+resolve or disguise their GitHub-cloud HTTP 429 responses. Existing shared
+pacing, bounded retries and `Retry-After` handling remain unchanged.
 
 Coverage includes `failure_kind`: portal/transport failure, unverified
 redirect, parser/query failure, rate limit, missing company-specific feed,

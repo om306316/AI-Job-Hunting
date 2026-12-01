@@ -220,6 +220,10 @@ class Page(HTMLParser):
             self.paragraph_heading = None
         if tag == "script" and self.script_type is not None:
             if self.script_type == "application/ld+json":
+                if "".join(self.script).strip() == "$GOOGLE_LD":
+                    raise SourceError("Unexpanded JobPosting JSON-LD template; browser-rendered "
+                                      "inventory needs a separately verified reader",
+                                      "source_metadata_unavailable")
                 try:
                     self.scripts.append(json.loads("".join(self.script)))
                 except json.JSONDecodeError as exc:
@@ -971,6 +975,10 @@ def portal(company, http, max_pages):
         raise SourceError("Official redirect reaches IBM; a verified Confluent-specific inventory is unavailable",
                           "company_feed_unavailable")
     if company.name == "Zomato" and urlsplit(final).hostname in ("www.eternal.com", "eternal.com"):
+        if re.search(r"only accept applications through employee referrals", text(raw), re.I):
+            raise SourceError("Official Eternal careers page accepts employee referrals only; "
+                              "no public Zomato requisition inventory is published",
+                              "company_feed_unavailable")
         raise SourceError("Official redirect reaches Eternal's hiring page; a verified Zomato inventory is unavailable",
                           "company_feed_unavailable")
     if re.search(r"/404(?:[/?]|$)|/not-found(?:[/?]|$)", urlsplit(final).path):
@@ -1337,6 +1345,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
     coverage = Coverage(company.name, "failed", company.career_url)
     if company.name == "Microsoft":
         coverage.scope = "targeted_keyword_queries"
+    elif company.kind == "ibm_keyword":
+        coverage.scope = "employer_published_keyword_query"
     elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe"):
         coverage.scope = "india_country_filter"
     elif company.kind in ("google", "oracle"):
@@ -1385,7 +1395,7 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         elif company.kind == "oracle":
             jobs, source = oracle(company, http)
             complete, errors = True, []
-        elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay"):
+        elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay", "ibm_keyword"):
             from .official_inventories import READERS
             jobs, source = READERS[company.kind](company, http)
             complete, errors = True, []

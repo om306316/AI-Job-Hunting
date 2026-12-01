@@ -1,9 +1,9 @@
 """Readers for employer-published inventories outside the shared ATS adapters."""
 import json
 import re
-from urllib.parse import quote, urlencode, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit
 
-from .eligibility import INDIA, OTHER_LEVEL, potential_role
+from .eligibility import INDIA, OTHER_LEVEL, potential_role, without_preferred
 from .models import Job, canonical, text
 from .sources import (
     Page, SourceError, admissible, expired, job_postings, still_open, structured_job,
@@ -49,6 +49,91 @@ def checked_total(value):
     if type(value) is not int or not 0 <= value <= 10000:
         raise SourceError("Missing or invalid inventory total")
     return value
+
+
+def ibm_keyword(company, http):
+    final, _ = http.get(company.career_url)
+    landing = urlsplit(final)
+    if (company.name != "Confluent" or landing.hostname != "www.ibm.com"
+            or landing.path != "/careers/search"
+            or parse_qs(landing.query).get("q") != ["confluent"]):
+        raise SourceError("Official Confluent-to-IBM keyword search redirect changed")
+    source = "https://www-api.ibm.com/search/api/v2"
+    jobs, seen, offset, total = [], set(), 0, None
+    progress(http, jobs, source)
+    incomplete(http, "India-filtered IBM keyword query is not an exclusive Confluent inventory; "
+               "only explicitly Confluent-branded roles are considered", "targeted_keyword_query")
+    http.application_cache = {}
+    while total is None or offset < total:
+        payload = {
+            "appId": "careers", "scopes": ["careers2"],
+            "query": {"bool": {"must": [{"simple_query_string": {
+                "query": "confluent", "fields": ["keywords^1", "body^1", "url^2", "description^2",
+                                              "h1s_content^2", "title^3", "field_text_01"]}}]}},
+            "post_filter": {"term": {"field_keyword_05": "India"}},
+            "size": 30, "from": offset, "sort": [{"_score": "desc"}, {"pageviews": "desc"}],
+            "lang": "zz", "localeSelector": {}, "sm": {"query": "confluent", "lang": "zz"},
+            "_source": ["_id", "title", "url", "description", "language", "entitled",
+                        "field_keyword_17", "field_keyword_08", "field_keyword_18", "field_keyword_19"],
+        }
+        data = http.json(source, payload)
+        shards, hits = data["_shards"], data["hits"]
+        count = checked_total(hits["total"]["value"])
+        if (data.get("timed_out") is not False or hits["total"].get("relation") != "eq"
+                or type(shards.get("total")) is not int or shards["total"] < 1
+                or shards.get("successful") != shards["total"] or shards.get("failed") != 0
+                or (total is not None and count != total)):
+            raise SourceError("IBM query timed out, shard/total incomplete, or inventory total changed")
+        total, rows = count, hits["hits"]
+        http.enumerated = total
+        if not isinstance(rows, list) or len(rows) != min(30, total - offset):
+            raise SourceError("IBM query pagination ended early or returned an unexpected page size")
+        for row in rows:
+            value = row["_source"]
+            parts = urlsplit(value["url"])
+            identifiers = parse_qs(parts.query).get("jobId", [])
+            if (parts.scheme != "https" or parts.hostname != "careers.ibm.com"
+                    or not re.fullmatch(r"(?:/en_US)?/careers/JobDetail", parts.path)
+                    or len(identifiers) != 1 or not identifiers[0].isdigit()
+                    or identifiers[0] in seen):
+                raise SourceError("IBM invalid/repeated requisition ID or nonofficial detail URL")
+            identifier = identifiers[0]
+            seen.add(identifier)
+            http.seen_count = len(seen)
+            title, summary = text(value["title"]), text(value.get("description", ""))
+            if not (re.search(r"\bConfluent\b", title, re.I)
+                    or re.match(r"At Confluent\b", summary, re.I)):
+                continue
+            if not potential_role(title) or OTHER_LEVEL.search(title):
+                continue
+            url = "https://careers.ibm.com/en_US/careers/JobDetail?" + urlencode({"jobId": identifier})
+            job = Job(company.name, identifier, title, url, text(value.get("field_keyword_19", "")),
+                      summary, source_kind="ibm_keyword")
+            jobs.append(job)
+            detail_final, raw = http.get(url)
+            page = Page(raw)
+            postings = [p for script in page.scripts for p in job_postings(script)
+                        if text(p.get("title", "")) == title]
+            if canonical(detail_final) != url or len(postings) != 1:
+                job.rejection = "Exact official job detail metadata unavailable"
+                incomplete(http, job.rejection + ": " + url, "application_verification_error")
+                continue
+            detail = structured_job(company, postings[0], detail_final, job)
+            if detail.job_id != identifier or detail.url != url:
+                raise SourceError("IBM listed/detail identity mismatch")
+            detail.source_kind = "ibm_keyword"
+            # IBM's JSON-LD omits the separate mandatory qualifications section.
+            detail.required_qualifications = without_preferred(text(raw))
+            detail.arrangement = value.get("field_keyword_17") or detail.arrangement
+            jobs[-1] = detail
+            http.application_cache[identifier] = (detail_final, raw)
+            if not detail.employment:
+                detail.rejection = "Full-time employment unavailable"
+                incomplete(http, "IBM detail does not establish full-time employment: " + url)
+        offset += len(rows)
+    if len(seen) != total:
+        raise SourceError("IBM unique requisition count mismatch")
+    return jobs, source
 
 
 def objects(values):
@@ -455,4 +540,4 @@ def verify_inventory(job, http):
 
 
 READERS = {"kula": kula, "jibe": jibe, "goldman": goldman, "deshaw": deshaw,
-           "quadeye": quadeye, "optiver": optiver, "juspay": juspay}
+           "quadeye": quadeye, "optiver": optiver, "juspay": juspay, "ibm_keyword": ibm_keyword}

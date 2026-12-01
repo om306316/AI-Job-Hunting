@@ -7,9 +7,9 @@ from job_tracker.companies import COMPANIES
 from job_tracker.eligibility import evaluate
 from job_tracker.models import Job
 from job_tracker.official_inventories import (
-    deshaw, flight_records, goldman, jibe, juspay, kula, optiver, quadeye, verify_inventory,
+    deshaw, flight_records, goldman, ibm_keyword, jibe, juspay, kula, optiver, quadeye, verify_inventory,
 )
-from job_tracker.sources import Http, SourceError, atlassian, collect
+from job_tracker.sources import Http, Page, SourceError, atlassian, collect
 
 
 def company(name):
@@ -53,7 +53,121 @@ def deshaw_value():
                             "jobLocations": [{"name": "Hyderabad"}]}}
 
 
+def ibm_row(identifier, title="Principal Engineer - Confluent"):
+    return {"_id": "not-the-requisition-id", "_source": {
+        "title": title, "url": "https://careers.ibm.com/careers/JobDetail?jobId=" + str(identifier),
+        "description": "Build software with Confluent Kafka.", "field_keyword_19": "Bangalore, IN",
+        "field_keyword_17": "Remote"}}
+
+
+def ibm_results(rows, total=None):
+    return {"timed_out": False, "_shards": {"total": 20, "successful": 20, "failed": 0},
+            "hits": {"total": {"value": len(rows) if total is None else total, "relation": "eq"},
+                     "hits": rows}}
+
+
+def ibm_http(responses, details=(), landing="https://www.ibm.com/careers/search?q=confluent"):
+    return http_fixture(company("Confluent"), responses, [(landing, "<h1>Search jobs</h1>"), *details])
+
+
+def ibm_detail(requisition="123", years=3, employment="FULL_TIME", **changes):
+    url = "https://careers.ibm.com/en_US/careers/JobDetail?jobId=" + requisition
+    title = "Software Engineer II - Confluent"
+    posting = {"@type": "JobPosting", "title": title, "description": "Build backend services and APIs.",
+               "jobLocation": {"address": {"addressCountry": "India", "addressLocality": "Bangalore"}}}
+    if employment:
+        posting["employmentType"] = employment
+    posting.update(changes)
+    raw = '<h1>' + title + '</h1><h2>Required technical and professional expertise</h2><p>' + str(
+        years) + '+ years of software development experience.</p><a href="/en_US/careers/Login?jobId=' + (
+        requisition) + '">Apply now</a><script type="application/ld+json">' + json.dumps(posting) + "</script>"
+    return url, raw
+
+
 class InventoryTests(unittest.TestCase):
+    def test_ibm_observed_india_pagination_counts_requisitions_not_search_index_ids(self):
+        http = ibm_http([ibm_results([ibm_row(i) for i in range(30)], 31),
+                         ibm_results([ibm_row(30)], 31)])
+        rows, _ = ibm_keyword(company("Confluent"), http)
+        self.assertEqual(rows, [])
+        self.assertEqual(http.seen_count, 31)
+        self.assertEqual([call.args[1]["from"] for call in http.json.call_args_list], [0, 30])
+        self.assertTrue(all(call.args[1]["post_filter"] == {"term": {"field_keyword_05": "India"}}
+                            for call in http.json.call_args_list))
+        self.assertIn("not an exclusive Confluent inventory", http.discovery_errors[0])
+
+    def test_ibm_rejects_repeated_ids_changed_totals_inexact_hits_and_failed_shards(self):
+        first = ibm_results([ibm_row(i) for i in range(30)], 31)
+        for bad in (ibm_results([ibm_row(0)], 31), ibm_results([ibm_row(30)], 32),
+                    ibm_results([], 31)):
+            with self.subTest(bad=bad), self.assertRaises(SourceError):
+                ibm_keyword(company("Confluent"), ibm_http([first, bad]))
+        for key, value in (("timed_out", True), ("_shards", {"total": 20, "successful": 19, "failed": 1}),
+                           ("hits", {"total": {"value": 0, "relation": "gte"}, "hits": []})):
+            with self.subTest(key=key), self.assertRaises(SourceError):
+                ibm_keyword(company("Confluent"), ibm_http([dict(ibm_results([]), **{key: value})]))
+
+    def test_ibm_does_not_assign_generic_ibm_keyword_matches_to_confluent(self):
+        row = ibm_row("123", "Software Engineer II")
+        http = ibm_http([ibm_results([row])])
+        result = collect(company("Confluent"), http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 1, 0))
+        self.assertEqual(result.scope, "employer_published_keyword_query")
+        self.assertEqual(result.failure_kind, "targeted_keyword_query")
+        self.assertEqual(result.jobs, [])
+        self.assertEqual(http.get.call_count, 1)
+
+    def test_ibm_uses_exact_fresh_details_and_preserves_qualifications_outside_jsonld(self):
+        row = ibm_row("123", "Software Engineer II - Confluent")
+        for years, eligible in ((3, 1), (8, 0)):
+            with self.subTest(years=years):
+                http = ibm_http([ibm_results([row])], [ibm_detail(years=years)])
+                result = collect(company("Confluent"), http=http)
+                self.assertEqual(result.eligible, eligible)
+                self.assertEqual(result.status, "incomplete")
+                self.assertEqual(result.jobs[0].minimum_experience, years)
+                self.assertIsNone(result.jobs[0].posted)
+                self.assertEqual(http.get.call_count, 2)
+
+    def test_ibm_never_uses_search_summaries_or_regular_as_full_time_evidence(self):
+        row = ibm_row("123", "Software Engineer II - Confluent")
+        detail = ibm_detail()
+        for page in ((detail[0], "<h1>JavaScript is disabled</h1>"), ibm_detail(employment=None)):
+            with self.subTest(page=page):
+                http = ibm_http([ibm_results([row])], [page])
+                result = collect(company("Confluent"), http=http)
+                self.assertEqual(result.eligible, 0)
+                self.assertFalse(result.jobs[0].verified)
+                self.assertIsNone(result.jobs[0].employment)
+                self.assertEqual(http.get.call_count, 2)
+        with self.assertRaisesRegex(SourceError, "identity mismatch"):
+            ibm_keyword(company("Confluent"), ibm_http([ibm_results([row])], [
+                ibm_detail(identifier={"value": "another-requisition"})]))
+
+    def test_ibm_redirect_and_official_application_identity_are_required(self):
+        with self.assertRaisesRegex(SourceError, "redirect changed"):
+            ibm_keyword(company("Confluent"), ibm_http([], landing="https://www.ibm.com/careers/search?q=software"))
+        row = ibm_row("123")
+        row["_source"]["url"] = "https://unrelated.example/careers/JobDetail?jobId=123"
+        with self.assertRaisesRegex(SourceError, "nonofficial detail URL"):
+            ibm_keyword(company("Confluent"), ibm_http([ibm_results([row])]))
+
+    def test_turbohire_placeholder_is_explicitly_unavailable_not_silently_ignored(self):
+        with self.assertRaises(SourceError) as error:
+            Page('<script type="application/ld+json">$GOOGLE_LD</script>')
+        self.assertEqual(error.exception.kind, "source_metadata_unavailable")
+        self.assertIn("Unexpanded", str(error.exception))
+        with self.assertRaisesRegex(SourceError, "Malformed JobPosting JSON-LD"):
+            Page('<script type="application/ld+json">{not-json}</script>')
+
+    def test_eternal_referral_only_page_is_not_a_zero_job_inventory(self):
+        owner = company("Zomato")
+        result = collect(owner, http=http_fixture(owner, pages=[(owner.career_url,
+            "<p>We only accept applications through employee referrals.</p>")]))
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.failure_kind, "company_feed_unavailable")
+        self.assertIn("employee referrals only", result.errors[0])
+
     def test_financial_ranks_require_an_explicit_mapping_not_years_alone(self):
         for title in ("Software Engineer", "Analyst - Software Engineering", "Associate Software Engineer"):
             role = candidate(title=title)
