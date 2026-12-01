@@ -69,8 +69,9 @@ jobs:
                       or not application_title):
                   raise SystemExit("Exact application checks require the single CGI Njoyn source and title")
               from job_tracker.models import Job, canonical
-              from job_tracker.njoyn import _detail, _query
+              from job_tracker.njoyn import NjoynPage, _detail, _query
               from job_tracker.sources import SourceError
+              from urllib.parse import urljoin
               query = _query(application_url, "JobDetails")
               identifiers = query.get("jobid", [])
               if len(identifiers) != 1:
@@ -91,6 +92,14 @@ jobs:
                   _detail(job, http, (final, raw))
                   row.update(status="complete", seen=1, application_verified=True,
                              title=job.title, location=job.location, employment=job.employment)
+                  target = urljoin(final, NjoynPage(raw).forms["form1"]["attrs"]["action"])
+                  application = _query(target, "login", job.job_id, application=True)
+                  if (set(application) <= {"ntkn", "page", "brid", "jobid", "clid", "lang"}
+                          and application.get("ntkn") == ["c"]
+                          and application.get("lang", ["1"]) == ["1"]):
+                      row["public_application_target"] = target
+                  else:
+                      row["application_target_export"] = "Omitted: unexpected or non-public query fields"
               except SourceError as exc:
                   row.update(failure_kind=exc.kind, errors=[str(exc)])
               row.update(http_attempts=http.request_count,
