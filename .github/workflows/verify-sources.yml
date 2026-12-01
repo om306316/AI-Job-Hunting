@@ -11,6 +11,14 @@ on:
         description: Optional comma-separated exact source names; empty checks every source using the adapter
         required: false
         type: string
+      application_url:
+        description: Optional exact public CGI Njoyn URL; checks only that application, not the inventory
+        required: false
+        type: string
+      application_title:
+        description: Exact reported listing title, required with application_url
+        required: false
+        type: string
 concurrency:
   group: private-job-tracker
   cancel-in-progress: false
@@ -23,6 +31,8 @@ jobs:
     env:
       SOURCE_ADAPTER: ${{ inputs.adapter }}
       SOURCE_COMPANIES: ${{ inputs.companies }}
+      SOURCE_APPLICATION_URL: ${{ inputs.application_url }}
+      SOURCE_APPLICATION_TITLE: ${{ inputs.application_title }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -52,6 +62,42 @@ jobs:
           if names:
               selected = [company for company in selected if company.name in names]
 
+          application_url = os.environ.get("SOURCE_APPLICATION_URL", "")
+          if application_url:
+              application_title = os.environ.get("SOURCE_APPLICATION_TITLE", "")
+              if (adapter != "njoyn" or len(selected) != 1 or selected[0].name != "CGI"
+                      or not application_title):
+                  raise SystemExit("Exact application checks require the single CGI Njoyn source and title")
+              from job_tracker.models import Job, canonical
+              from job_tracker.njoyn import _detail, _query
+              from job_tracker.sources import SourceError
+              query = _query(application_url, "JobDetails")
+              identifiers = query.get("jobid", [])
+              if len(identifiers) != 1:
+                  raise SystemExit("An exact CGI requisition is required")
+              http = Http(selected[0], timeout=15)
+              started = time.monotonic()
+              row = {
+                  "company": "CGI", "source": application_url,
+                  "scope": "single_application_check", "seen": 0, "eligible": 0,
+                  "needs_review": 0, "status": "failed", "errors": [],
+                  "failure_kind": None, "job_id": identifiers[0],
+                  "application_verified": False,
+              }
+              try:
+                  final, raw = http.get(application_url)
+                  job = Job("CGI", identifiers[0], application_title,
+                            canonical(application_url), "", "", source_kind="njoyn")
+                  _detail(job, http, (final, raw))
+                  row.update(status="complete", seen=1, application_verified=True,
+                             title=job.title, location=job.location, employment=job.employment)
+              except SourceError as exc:
+                  row.update(failure_kind=exc.kind, errors=[str(exc)])
+              row.update(http_attempts=http.request_count,
+                         wait_seconds=round(http.wait_seconds, 3),
+                         seconds=round(time.monotonic() - started, 3))
+              rows = [row]
+
           def probe(company):
               http = Http(company, timeout=15)
               started = time.monotonic()
@@ -66,12 +112,14 @@ jobs:
                   "seconds": round(time.monotonic() - started, 3),
               }
 
-          with ThreadPoolExecutor(max_workers=4) as pool:
-              rows = list(pool.map(probe, selected))
+          if not application_url:
+              with ThreadPoolExecutor(max_workers=4) as pool:
+                  rows = list(pool.map(probe, selected))
           result = {
               "diagnostic": "official_sources_read_only", "adapter": adapter,
               "source_head": os.environ["GITHUB_SHA"],
-              "selection": "explicit_sources" if names else "all_sources_for_adapter",
+              "selection": "single_application_check" if application_url else
+                           "explicit_sources" if names else "all_sources_for_adapter",
               "companies_checked": len(rows), "coverage": rows,
           }
           rendered = json.dumps(result, indent=2)

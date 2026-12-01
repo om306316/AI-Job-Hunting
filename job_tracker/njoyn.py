@@ -105,6 +105,13 @@ def _notice(http, message, kind="incomplete_enumeration"):
         http.discovery_errors.append(message)
 
 
+def _check_response(raw):
+    error = re.match(r"Invalid request\s+(XWP\d+)\b", text(raw), re.I)
+    if error:
+        raise SourceError("CGI portal rejected this request (" + error[1].upper()
+                          + "); application availability is unknown", "portal_unavailable")
+
+
 def _detail(job, http, cached_page=None):
     _scope(http.company)
     if (job.company != http.company.name or job.source_kind != "njoyn"
@@ -115,6 +122,7 @@ def _detail(job, http, cached_page=None):
     http.allowed(final)
     if canonical(final) != job.url:
         raise SourceError("CGI detail redirected away from its exact requisition")
+    _check_response(raw)
     page, parsed, visible = _Content(raw), NjoynPage(raw), text(raw)
     form = parsed.forms.get("form1")
     if not form or form["attrs"].get("method", "").casefold() != "post":
@@ -171,6 +179,7 @@ def inventory(company, http):
         http.allowed(final)
         if canonical(final) != canonical(url):
             raise SourceError("CGI public search redirected")
+        _check_response(raw)
         page, parsed, visible = _Content(raw), NjoynPage(raw), text(raw)
         counts = {int(value.replace(",", "")) for value in re.findall(
             r"\bSearch Results\s*\(([\d,]+)\)", visible)}

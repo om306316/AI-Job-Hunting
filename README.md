@@ -154,6 +154,14 @@ submitting them. Its India search can leak foreign or unknown-country hits;
 these are excluded and coverage remains explicitly incomplete. Native CGI role
 sections, not malformed generic client JSON-LD, establish requirements. Neither
 reader invents posting dates or treats Permanent as full-time.
+CGI can return an HTTP 200 `Invalid request XWP10022` error instead of a posting
+or search page. This is a portal-access failure, not evidence that a job closed
+or that no openings exist. Browser and cloud access can differ; query parameters
+must not be discarded or replaced with guessed links to conceal the failure.
+The read-only source diagnostic accepts an optional `application_url` and exact
+`application_title` for CGI to check one native application without rescanning
+its inventory. Its `single_application_check` result is not inventory coverage
+or a new role-eligibility determination.
 
 GlobalLogic follows its published, contiguous India-filtered pages and verifies
 native IRC identities against exact job details and enabled application forms.

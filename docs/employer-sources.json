@@ -4390,6 +4390,7 @@
         "CGI India available jobs",
         "Enumerates the published Njoyn total through the native public search form; verifies exact requisition, branch and enabled application form without submitting it.",
         "The India search leaks foreign/unknown-country hits; these remain explicit incomplete coverage and never establish India eligibility.",
+        "Current browser/stateless reads returned Invalid request XWP10022 for the reported posting and corporate-linked Njoyn entry points while a cloud diagnostic enumerated 179 postings and verified 7 eligible roles. Access-context differences do not establish closure, and no browser-working replacement URL has been verified.",
         "Malformed generic client JSON-LD is not a native requisition or posting-date source."
       ]
     },

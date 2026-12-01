@@ -138,6 +138,26 @@ class NjoynTests(unittest.TestCase):
         self.assertEqual(http.get.call_count, 2)
         self.assertTrue(all(not value.verified and value.rejection for value in result.jobs))
 
+    def test_http_200_invalid_request_is_portal_failure_not_empty_inventory_or_closed_job(self):
+        raw = "<html><body>Invalid request XWP10022<br>Private diagnostic omitted</body></html>"
+        result = collect(CGI, http=client({CGI.career_url: raw}))
+        self.assertEqual((result.status, result.seen, result.eligible), ("failed", 0, 0))
+        self.assertEqual(result.failure_kind, "portal_unavailable")
+        self.assertIn("XWP10022", result.errors[0])
+        self.assertIn("availability is unknown", result.errors[0])
+        self.assertNotIn("Private diagnostic", result.errors[0])
+        value = job()
+        with self.assertRaises(SourceError) as raised:
+            verify(value, client({}), (value.url, raw))
+        self.assertEqual(raised.exception.kind, "portal_unavailable")
+        self.assertFalse(value.verified)
+        http = client({CGI.career_url: listing([job(), job("J1126-456")]),
+                       job().url: raw})
+        result = collect(CGI, http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 2, 0))
+        self.assertEqual(http.get.call_count, 2)
+        self.assertTrue(all(not value.verified and value.rejection for value in result.jobs))
+
     def test_missing_pagination_or_short_page_preserves_incomplete_progress(self):
         for last in (listing([], total=2, page=2, pages=2),
                      listing([job("J1126-456", "Different title")], total=2, page=1, pages=2)):
