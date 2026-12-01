@@ -142,6 +142,7 @@ test("each section is newest first, discovery fallback is labelled, Applied uses
     applyUrl:"https://example.com/fixture",location:"India",experience:"3 years",arrangement:"Unavailable",
     description:"Synthetic sorting fixture, not a real opening.",fitReasons:[],fitScore:row.fit==="strong"?100:1,skills:[],closed:false,
   });
+
   await put("trackerMeta","status",{lastRefreshed:new Date().toISOString(),complete:1,companies:1});
   await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
   await page.goto("/");
@@ -162,4 +163,107 @@ test("each section is newest first, discovery fallback is labelled, Applied uses
   await page.getByRole("button",{name:/^Applied \d/}).click();
   await expect(page.locator(".job-row")).toHaveCount(2);
   expect(await page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(["new-old","new-recent"]);
+});
+
+test("company, individual location and posted filters combine with search and reset on mobile", async ({page}) => {
+    await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+    await put("privateConfig","owner",{email:"owner@example.com"});
+    await page.clock.setFixedTime(new Date("2026-12-01T02:00:00Z"));
+    const rows = [
+      {jobId:"new-old",baseline:false,fit:"strong"},
+      {jobId:"new-recent",baseline:false,fit:"strong",posted:"2026-12-01T01:00:00Z",skills:["Go"]},
+      {jobId:"strong",baseline:true,fit:"strong"},
+      {jobId:"aligned",baseline:true,fit:"aligned"},
+      {jobId:"before-midnight",baseline:true,fit:"strong",posted:"2026-11-30T18:29:59.999Z"},
+      {jobId:"unknown-posted",baseline:true,fit:"strong",posted:"Unavailable"},
+      {jobId:"other-company",baseline:true,fit:"strong",company:"Other fixture"},
+      {jobId:"other-location",baseline:true,fit:"aligned",location:"Bengaluru, India"},
+    ];
+    for (const row of rows) await put("trackerJobs",row.jobId,{
+      company:"Example fixture",location:"Bengaluru, India; Hyderabad, India",foundOn:"2026-12-01",
+      firstDiscovered:"2026-12-01T01:30:00Z",posted:"2026-11-30T18:30:00Z",skills:["C#"],
+      title:"Software Engineer",applyUrl:"https://example.com/fixture",experience:"3 years",
+      arrangement:"Unavailable",description:"Synthetic filter fixture, not a real opening.",
+      fitReasons:[],fitScore:50,closed:false,...row,
+    });
+
+    await put("trackerMeta","status",{lastRefreshed:"2026-12-01T02:00:00Z",complete:2,companies:2});
+    await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+    await page.goto("/");
+    await page.getByRole("button",{name:/Continue with Google/}).click();
+    await expect(page.locator(".job-row")).toHaveCount(8);
+    const company = page.getByRole("combobox",{name:"Company",exact:true});
+    const location = page.getByRole("combobox",{name:"Location",exact:true});
+    const posted = page.getByRole("combobox",{name:"Posted",exact:true});
+    await expect(company.locator("option")).toHaveText(["All companies","Example fixture","Other fixture"]);
+    await expect(location.locator("option")).toHaveText(["All locations","Bengaluru, India","Hyderabad, India"]);
+    expect(await page.locator(".new-section .job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(["new-recent","new-old"]);
+    await company.selectOption("Example fixture");
+    await location.selectOption("Hyderabad, India");
+    await posted.selectOption("1");
+    await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
+    await expect(page.locator(".job-row")).toHaveCount(3);
+    for (const title of ["New openings for today","Strong fits","Other openings aligning"]) {
+      await expect(page.getByRole("table",{name:title}).locator(".job-row")).toHaveCount(1);
+    }
+    await expect(page.getByText("Showing 3 of 8 openings")).toBeVisible();
+    await expect(page.locator('[data-job-id="before-midnight"]')).toHaveCount(0);
+    await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(0);
+    await company.focus();
+    await page.keyboard.press("Tab");
+    await expect(location).toBeFocused();
+    await page.keyboard.press("/");
+    await expect(location).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(posted).toBeFocused();
+    const screenshots = path.resolve("..",".tracker","screenshots");
+    mkdirSync(screenshots,{recursive:true});
+    await page.screenshot({path:path.join(screenshots,"filters-desktop.png"),animations:"disabled"});
+    await page.setViewportSize({width:390,height:844});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await expect(company).toBeVisible();
+    await expect(location).toBeVisible();
+    await expect(posted).toBeVisible();
+    await page.screenshot({path:path.join(screenshots,"filters-mobile.png"),animations:"disabled"});
+    await page.getByRole("button",{name:"Reset filters",exact:true}).click();
+    await expect(company).toHaveValue("");
+    await expect(location).toHaveValue("");
+    await expect(posted).toHaveValue("0");
+    await expect(page.getByRole("textbox",{name:"Search openings"})).toHaveValue("");
+    await expect(page.locator(".job-row")).toHaveCount(8);
+    await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(1);
+    await expect(page.getByRole("button",{name:"Reset filters",exact:true})).toBeDisabled();
+});
+
+test("approved viewer can search and filter but has no editing or refresh controls", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  await put("privateConfig","viewers",{emails:["viewer@example.com"]});
+  await put("trackerJobs","viewer-fixture",{
+    jobId:"viewer-fixture",company:"Synthetic fixture",title:"Software Engineer",location:"India",
+    applyUrl:"https://example.com/fixture",experience:"3 years",arrangement:"Unavailable",
+    posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"strong",fitReasons:[],fitScore:50,
+    skills:["C#"],closed:false,description:"Synthetic viewer fixture, not a real opening.",
+  });
+  await put("trackerMeta","status",{lastRefreshed:"2026-12-01T02:00:00Z",refreshMode:"cloud",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.route("http://127.0.0.1:9099/**/accounts:signInWithIdp*", async route => {
+    const body = route.request().postDataJSON();
+    const parameters = new URLSearchParams(body.postBody);
+    parameters.set("id_token", JSON.stringify({sub:"synthetic-viewer",email:"viewer@example.com",email_verified:true}));
+    await route.continue({postData:JSON.stringify({...body,postBody:parameters.toString()})});
+  });
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.getByText("Read-only workspace access")).toBeVisible();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.getByLabel("Application status for viewer-fixture")).toHaveCount(0);
+  await expect(page.getByRole("link",{name:/Run refresh on GitHub/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/Refresh openings/})).toHaveCount(0);
+  await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
+  await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator(".viewer-status")).toHaveText("Not applied");
+  await page.getByRole("button",{name:/^Applied \d/}).click();
+  await expect(page.getByRole("button",{name:/rejection received/})).toHaveCount(0);
 });

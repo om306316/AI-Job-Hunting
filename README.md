@@ -513,7 +513,7 @@ the database; bounded authentication retries remain tested.
 
 Hosting: https://opening-room-om306316.web.app/ (dedicated project
 `opening-room-om306316`, standard free-tier Firestore in `asia-south1`).
-The deployed sign-in shell and owner-only rules are live. Google sign-in must
+The deployed sign-in shell and approved-account rules are live. Google sign-in must
 be enabled in that project's Authentication console and admin credentials must
 be configured before the first production sync; an empty, unseeded database
 does not grant access to anyone. Owner login and the production application
@@ -521,9 +521,9 @@ round-trip must be checked after setup, not inferred from emulator results.
 
 The dark-first, responsive React site in `site` uses Firebase Google sign-in,
 Firestore listeners and Firebase Hosting. Nothing runs in a paid cloud service.
-Only the Google account configured in the admin-only `privateConfig/owner`
-document may read jobs/history. Rules additionally require verified email and
-the Google sign-in provider. Other signed-in accounts and unauthenticated
+The Google account configured in the admin-written `privateConfig/owner`
+document and explicitly approved viewers may read jobs/history. Rules additionally
+require verified email and the Google sign-in provider. Unlisted accounts and unauthenticated
 visitors cannot read the data. The site and Hosting responses specify noindex.
 Firebase web config is public project configuration, not an admin credential.
 
@@ -542,6 +542,26 @@ distinct styling. All dates/times are displayed in Asia/Kolkata. A toast offers
 Undo after application-status changes. Motion is limited to opacity/transforms,
 initial row animation is capped, and reduced-motion preferences disable it.
 Search, status selects and tabs support the keyboard; `/` focuses search.
+Additional read-only Google viewers can be explicitly listed by an administrator
+in `privateConfig/viewers`, using an `emails` array of exact addresses. Both
+owner and viewers must have verified Google identities. Viewers can read Jobs
+and Applied, search and filter, but cannot change application/rejection status,
+request refreshes, change membership, or gain Firebase/GitHub administration.
+The client reads only the owner record to determine its editing role; membership
+lists remain unreadable to clients. Rules enforce every write independently of
+the UI. Normal tracker sync updates the separate owner record and never
+overwrites viewer membership. Real addresses belong only in private server
+configuration, not this repository or the web bundle.
+The Jobs list has Company, Location and Posted filters above its columns.
+Company/location choices come from actual openings; each location in a
+multi-location job can match independently. Filters combine with search across
+all three unchanged sections without changing newest-first ordering. Posted
+uses only the official posting date: Today, Last 7 days and Last 30 days use
+inclusive Asia/Kolkata calendar days and exclude future/unknown dates. Jobs with
+unknown posting dates remain visible with no time filter; discovery dates are
+never substituted by this filter. Reset filters
+also clears search. The controls stack on mobile and support the keyboard;
+Applied retains its existing search and application-time ordering.
 
 ### Configure and deploy a dedicated free project
 
@@ -556,7 +576,7 @@ give the browser admin credentials or expose them through `VITE_*` variables.
 
 Put `{"project_id":"YOUR_PROJECT","owner_email":"YOUR_GOOGLE_EMAIL"}` in private
 `.tracker\site-config.json`, or set `JOB_TRACKER_FIREBASE_PROJECT` and
-`JOB_TRACKER_OWNER_EMAIL`. The first sync seeds the admin-only owner allowlist.
+`JOB_TRACKER_OWNER_EMAIL`. The first sync seeds the admin-written owner allowlist.
 Google sign-in alone does not grant database access. If bootstrap has not run,
 an authorized project administrator can create collection `privateConfig`,
 document `owner`, with one field `email` (Firestore **string**) set to the

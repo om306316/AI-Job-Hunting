@@ -4,6 +4,7 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWit
 import { collection, doc, onSnapshot, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
+import { emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
 import "./style.css";
 
 type Job = {
@@ -15,7 +16,7 @@ type Job = {
 type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null };
 type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string; refreshMode?: string; manualRefreshUrl?: string };
 const emptyApplication = (): Application => ({ applied: false, appliedAt: null, rejectionReceived: false, rejectedAt: null });
-const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const today = () => indiaDay();
 function formatTime(value?: string | Timestamp | null) {
   if (!value) return "Unavailable";
   const date = typeof value === "string" ? new Date(value) : value.toDate();
@@ -42,6 +43,7 @@ function Counter({ value }: { value: number }) {
 function App() {
   const [connection, setConnection] = useState<Connection>();
   const [user, setUser] = useState<User | null>(null);
+  const [canEdit, setCanEdit] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Record<string, Application>>({});
@@ -49,6 +51,7 @@ function App() {
   const [requested, setRequested] = useState<Timestamp | null>(null);
   const [tab, setTab] = useState<"jobs" | "applied">("jobs");
   const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState(emptyFilters);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [workspaceError, setWorkspaceError] = useState("");
@@ -61,7 +64,7 @@ function App() {
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key === "/" && !(event.target instanceof HTMLInputElement)
-          && !(event.target instanceof HTMLTextAreaElement)) {
+          && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement)) {
         event.preventDefault(); searchInput.current?.focus();
       }
     };
@@ -82,13 +85,13 @@ function App() {
     return () => { disposed = true; stop?.(); };
   }, []);
   useEffect(() => {
-    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setError(""); setLoading(true); setWorkspaceError("");
+    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setLoading(true); setWorkspaceError("");
     if (!user || !connection) return;
     const confirmed = new Set<string>();
     let readFailed = false, disposed = false;
     const ready = (name: string, fromCache: boolean) => {
       if (!fromCache) confirmed.add(name);
-      if (!disposed && !readFailed && confirmed.size === 4) setLoading(false);
+      if (!disposed && !readFailed && confirmed.size === 5) setLoading(false);
     };
     const failed = (e: Error) => {
       if (disposed) return;
@@ -97,6 +100,9 @@ function App() {
       setLoading(false);
     };
     const stops = [
+      onSnapshot(doc(connection.db, "privateConfig", "owner"), { includeMetadataChanges: true }, snapshot => {
+        setCanEdit(snapshot.data()?.email === user.email); ready("access", snapshot.metadata.fromCache);
+      }, failed),
       onSnapshot(collection(connection.db, "trackerJobs"), { includeMetadataChanges: true }, snapshot => {
         setJobs(snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job)); ready("jobs", snapshot.metadata.fromCache);
       }, failed),
@@ -123,6 +129,7 @@ function App() {
     } catch (e) { setError((e as Error).message); }
   }
   async function update(job: Job, applied: boolean) {
+    if (!canEdit) { setError("Only the workspace owner can edit application status."); return; }
     if (!connection || pending.has(job.id)) return;
     const previous = applications[job.id] || emptyApplication();
     setPending(s => new Set(s).add(job.id));
@@ -146,6 +153,7 @@ function App() {
     }
   }
   async function rejection(job: Job) {
+    if (!canEdit) { setError("Only the workspace owner can edit application status."); return; }
     if (!connection || pending.has(job.id)) return;
     setPending(s => new Set(s).add(job.id));
     const previous = applications[job.id];
@@ -158,6 +166,7 @@ function App() {
     finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
   }
   async function refresh() {
+    if (!canEdit) { setError("Only the workspace owner can request a refresh."); return; }
     if (!connection) return;
     try { await setDoc(doc(connection.db, "refreshRequests", "current"), { requestedAt: serverTimestamp() }); }
     catch (e) { setError("Could not request refresh: " + (e as Error).message); }
@@ -170,13 +179,18 @@ function App() {
   const applied = jobs.filter(j => applications[j.id]?.applied);
   const isNew = (j: Job) => j.foundOn === day && !j.baseline;
   const matches = (j: Job) => `${j.title} ${j.company} ${j.location} ${j.skills.join(" ")}`.toLowerCase().includes(search.toLowerCase());
+  const filteredOpen = open.filter(j => matches(j) && matchesJobFilters(j, filters, day));
+  const companies = [...new Set([...open.map(j => j.company), filters.company].filter(Boolean))].sort((a,b) => a.localeCompare(b));
+  const locations = [...new Set([...open.flatMap(j => jobLocations(j.location)), filters.location].filter(Boolean))].sort((a,b) => a.localeCompare(b));
+  const hasFilters = !!(filters.company || filters.location || filters.postedDays);
+  const filtered = !!search || (tab === "jobs" && hasFilters);
   const sort = newestFirst;
   const sections: [string, Job[], string][] = tab === "applied"
     ? [["Applied", applied.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Your next chapters are in motion."]]
     : [
-      ["New openings for today", open.filter(j => isNew(j) && matches(j)).sort(sort), "Freshly discovered, never repeated below."],
-      ["Strong fits", open.filter(j => !isNew(j) && j.fit === "strong" && matches(j)).sort(sort), "A small shortlist. Strong overlap with your core stack."],
-      ["Other openings aligning", open.filter(j => !isNew(j) && j.fit !== "strong" && matches(j)).sort(sort), "Worth exploring. Your next move might surprise you."],
+      ["New openings for today", filteredOpen.filter(isNew).sort(sort), "Freshly discovered, never repeated below."],
+      ["Strong fits", filteredOpen.filter(j => !isNew(j) && j.fit === "strong").sort(sort), "A small shortlist. Strong overlap with your core stack."],
+      ["Other openings aligning", filteredOpen.filter(j => !isNew(j) && j.fit !== "strong").sort(sort), "Worth exploring. Your next move might surprise you."],
     ];
   const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
   const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
@@ -189,16 +203,16 @@ function App() {
       <h1>Good work deserves<br/><span>a great next move.</span></h1>
       <p>Your openings. Your shortlist. Your progress.<br/>One quiet space to bring it all together.</p>
       <button className="primary" disabled={!connection || !authReady} onClick={login}><span>G</span> Continue with Google <span>↗</span></button>
-      <small>Private by design. Only your approved account gets in.</small>
+      <small>Private by design. Only approved Google accounts get in.</small>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="sign-in-decoration"><span>01 / DISCOVER</span><span>02 / APPLY</span><span>03 / YOUR NEXT MOVE</span></div>
     </main> : <main>
       <section className="hero"><div><span className="eyebrow"><span className="dot"/> THE SEARCH, A LITTLE MORE INTENTIONAL</span>
         <h1>Your next move<br/><span>starts here.</span></h1><p>Less searching. More possibilities that feel like you.</p></div>
         <div className="hero-aside"><span className="today-label">{new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "long", timeZone: "Asia/Kolkata" }).format(new Date())}</span>
-          {workspaceReady && meta.refreshMode === "cloud"
+          {workspaceReady && !canEdit ? <span className="viewer-note">Read-only workspace access</span> : workspaceReady && meta.refreshMode === "cloud"
             ? <a className="primary" href="https://github.com/om306316/AI-Job-Hunting/actions/workflows/refresh.yml" target="_blank" rel="noopener noreferrer">Run refresh on GitHub ↗</a>
-            : <button className="primary" onClick={refresh} disabled={!workspaceReady || !!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>}
+            : <button className="primary" onClick={refresh} disabled={!workspaceReady || !canEdit || !!waiting || meta.refreshState === "running"}><span className={meta.refreshState === "running" ? "spin" : ""}>↻</span> Refresh openings</button>}
           <span className="sync-state" role="status">{workspaceError ? "Workspace access unavailable" : loading ? "Connecting to your private workspace…" : !workspaceReady ? "Workspace setup needs the first tracker sync" : meta.refreshMode === "cloud" ? "Daily around 9:00 AM IST · manual runs need GitHub sign-in" : meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : "Last refreshed " + formatTime(meta.lastRefreshed)}</span></div>
       </section>
       {workspaceError ? <section className="error" role="alert">{workspaceError}<button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></section>
@@ -215,9 +229,25 @@ function App() {
         <button className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
         <button className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{applied.length}</span></button>
       </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
+      {tab === "jobs" && <>
+        <div className="job-filters" role="group" aria-label="Filter jobs">
+          <label><span>Company</span><select value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
+            <option value="">All companies</option>{companies.map(company => <option key={company}>{company}</option>)}
+          </select></label>
+          <label><span>Location</span><select value={filters.location} onChange={e => setFilters(f => ({ ...f, location: e.target.value }))}>
+            <option value="">All locations</option>{locations.map(location => <option key={location}>{location}</option>)}
+          </select></label>
+          <label><span>Posted</span><select value={filters.postedDays} onChange={e => setFilters(f => ({ ...f, postedDays: Number(e.target.value) }))}>
+            <option value={0}>Any time</option><option value={1}>Today (IST)</option>
+            <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
+          </select></label>
+          <button className="quiet reset-filters" disabled={!hasFilters && !search} onClick={() => { setFilters(emptyFilters()); setSearch(""); }}>Reset filters</button>
+        </div>
+        <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>
+      </>}
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
-          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{search ? "No matches for this search." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
+          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{filtered ? "No matches in this section." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
           <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "POSTED / DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
             {rows.map((job, index) => {
               const application = applications[job.id];
@@ -227,8 +257,8 @@ function App() {
                   <a className="job-title" href={/^https:\/\//.test(job.applyUrl) ? job.applyUrl : undefined} target="_blank" rel="noopener noreferrer">{job.title}<span>↗</span></a>
                   <p className="job-description">{job.description}</p><div className="chips">{job.skills.slice(0,3).map(skill => <span key={skill}>{skill}</span>)}<span className="job-id">#{job.jobId}</span></div></div>
                 <div className="location" role="cell"><strong>{job.location}</strong><span>{job.arrangement}</span><p title={job.experience}>{job.experience}</p></div>
-                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong><button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button>{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><span className="mini-label">{date.label.toUpperCase()}</span><strong>{date.timestamp === undefined ? "Unavailable" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(date.timestamp)}</strong><span>{date.label === "Discovered" ? "Official posting date unavailable" : job.baseline ? "Your existing list" : "Discovered " + job.foundOn}</span></>}</div>
-                <div className="status-cell" role="cell"><label className="status-select"><select aria-label={`Application status for ${job.jobId}`} value={application?.applied ? "applied" : "not-applied"} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "applied")}><option value="not-applied">Not applied</option><option value="applied">Applied</option></select><span>⌄</span></label></div>
+                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong>{canEdit ? <button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button> : application?.rejectionReceived && <span>Rejection received</span>}{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><span className="mini-label">{date.label.toUpperCase()}</span><strong>{date.timestamp === undefined ? "Unavailable" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(date.timestamp)}</strong><span>{date.label === "Discovered" ? "Official posting date unavailable" : job.baseline ? "Your existing list" : "Discovered " + job.foundOn}</span></>}</div>
+                <div className="status-cell" role="cell">{canEdit ? <label className="status-select"><select aria-label={`Application status for ${job.jobId}`} value={application?.applied ? "applied" : "not-applied"} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "applied")}><option value="not-applied">Not applied</option><option value="applied">Applied</option></select><span>⌄</span></label> : <span className="viewer-status">{application?.applied ? "Applied" : "Not applied"}</span>}</div>
               </article>;
             })}
           </div>}

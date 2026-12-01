@@ -11,6 +11,7 @@ before(async () => {
   await env.withSecurityRulesDisabled(async context => {
     const db = context.firestore();
     await setDoc(doc(db,"privateConfig","owner"), {email:"owner@example.com"});
+    await setDoc(doc(db,"privateConfig","viewers"), {emails:["viewer@example.com"]});
     await setDoc(doc(db,"trackerJobs","one"), {title:"Software Engineer"});
   });
 });
@@ -20,9 +21,12 @@ function owner(email="owner@example.com", verified=true) {
     firebase: { sign_in_provider:"google.com" }}).firestore();
 }
 test("unauthenticated, other accounts and unverified emails cannot read jobs/history", async () => {
-  for (const db of [env.unauthenticatedContext().firestore(), owner("other@example.com"), owner("owner@example.com",false)]) {
+  for (const db of [env.unauthenticatedContext().firestore(), owner("other@example.com"), owner("owner@example.com",false),
+    owner("viewer@example.com",false), owner("viewer@example.com.attacker.invalid"),
+    env.authenticatedContext("password-user",{email:"viewer@example.com",email_verified:true,firebase:{sign_in_provider:"password"}}).firestore()]) {
     await assertFails(getDocs(collection(db,"trackerJobs")));
     await assertFails(getDocs(collection(db,"applications")));
+    await assertFails(getDoc(doc(db,"privateConfig","owner")));
   }
   await assertSucceeds(getDoc(doc(owner(),"trackerJobs","one")));
 });
@@ -37,12 +41,32 @@ test("owner may only write valid user-owned application fields with server times
   await assertFails(setDoc(doc(db,"applications","missing"),{applied:true,appliedAt:serverTimestamp(),rejectionReceived:false,rejectedAt:null}));
   await assertSucceeds(setDoc(ref,{applied:false,appliedAt:null,rejectionReceived:false,rejectedAt:null}));
 });
-test("tracker/config/status are admin-only and refresh requests have a strict shape", async () => {
+test("tracker/config writes are admin-only and refresh requests have a strict shape", async () => {
   const db = owner();
   await assertFails(setDoc(doc(db,"trackerJobs","one"),{title:"forged"}));
-  await assertFails(getDoc(doc(db,"privateConfig","owner")));
+  await assertSucceeds(getDoc(doc(db,"privateConfig","owner")));
+  await assertFails(getDocs(collection(db,"privateConfig")));
+  await assertFails(getDoc(doc(db,"privateConfig","viewers")));
   await assertFails(setDoc(doc(db,"privateConfig","owner"),{email:"other@example.com"}));
   await assertFails(setDoc(doc(db,"trackerMeta","status"),{complete:44}));
   await assertSucceeds(setDoc(doc(db,"refreshRequests","current"),{requestedAt:serverTimestamp()}));
   await assertFails(setDoc(doc(db,"refreshRequests","current"),{requestedAt:serverTimestamp(),command:"anything"}));
+});
+test("exact verified Google viewer can read workspace but cannot edit, refresh or enroll anyone", async () => {
+  const db = owner("viewer@example.com");
+  for (const name of ["trackerJobs","trackerMeta","applications"]) {
+    await assertSucceeds(getDocs(collection(db,name)));
+  }
+  await assertSucceeds(getDoc(doc(db,"refreshRequests","current")));
+  await assertSucceeds(getDoc(doc(db,"privateConfig","owner")));
+  await assertFails(getDoc(doc(db,"privateConfig","viewers")));
+  await assertFails(getDocs(collection(db,"privateConfig")));
+  for (const [collectionName,id,data] of [
+    ["applications","one",{applied:true,appliedAt:serverTimestamp(),rejectionReceived:false,rejectedAt:null}],
+    ["refreshRequests","current",{requestedAt:serverTimestamp()}],
+    ["trackerJobs","one",{title:"forged"}],
+    ["trackerMeta","status",{complete:999}],
+    ["privateConfig","viewers",{emails:["other@example.com"]}],
+    ["privateConfig","owner",{email:"viewer@example.com"}],
+  ]) await assertFails(setDoc(doc(db,collectionName,id),data));
 });

@@ -85,6 +85,16 @@ class SyncTests(unittest.TestCase):
         self.assertGreater(sync(self.store, self.remote)["writes"], 0)
         self.assertEqual(sync(self.store, self.remote)["writes"], 0)
         self.assertEqual(self.remote.data["applications"], {"keep": {"applied": True}})
+    def test_owner_bootstrap_and_refresh_preserve_separate_viewer_membership(self):
+        viewers = {"emails": ["viewer@example.com"]}
+        self.remote.data["privateConfig"] = {"viewers": viewers}
+        self.save(["one"])
+        settings = {"owner_email": "owner@example.com"}
+        sync(self.store, self.remote, settings=settings)
+        self.assertEqual(self.remote.data["privateConfig"]["viewers"], viewers)
+        self.assertEqual(self.remote.data["privateConfig"]["owner"], {"email": "owner@example.com"})
+        self.assertEqual(sync(self.store, self.remote, settings=settings)["writes"], 0)
+        self.assertEqual(self.remote.data["privateConfig"]["viewers"], viewers)
     def test_baseline_not_new_but_later_ids_are_new(self):
         digest = self.save(["baseline"])
         self.store.claim(digest); self.store.resolve(digest, "accepted", "verified receipt")
