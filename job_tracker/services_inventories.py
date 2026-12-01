@@ -207,6 +207,7 @@ def _capgemini_detail(job, raw):
             locations = value.get("jobLocation", [])
             if isinstance(locations, dict):
                 locations = [locations]
+            countries = []
             for location in locations:
                 address = location.get("address", {})
                 country = address.get("addressCountry") if isinstance(address, dict) else None
@@ -214,6 +215,9 @@ def _capgemini_detail(job, raw):
                     country = country.get("name")
                 if country and country not in ("India", "IN"):
                     raise _error("Capgemini structured detail country mismatch")
+                countries.append(country)
+            if countries and all(country in ("India", "IN") for country in countries):
+                job.country = "India"
             employment = value.get("employmentType")
             if isinstance(employment, list):
                 employment = ", ".join(employment)
@@ -305,7 +309,8 @@ def _details(jobs, http):
                     and (job.rejection or "").startswith("Needs review:")):
                 # Keep the review tier while allowing collect's live verification.
                 job.rejection = None
-            if job.rejection == "Full-time employment unavailable":
+            if job.rejection in ("Full-time employment unavailable",
+                                 "India location unverified; remote alone is insufficient"):
                 _incomplete(http, job.rejection + ": " + job.url)
         except SourceError as exc:
             job.rejection = "Official detail/application verification unavailable"
@@ -354,9 +359,8 @@ def capgemini(company, http):
             seen[identifier] = identity
             http.seen_count = len(seen)
             if (row.get("country_code") != "en-in"
-                    or row.get("country_name") not in ("", "India")
-                    or not INDIA.search(_string(row, "location"))):
-                raise _error("Capgemini India filter/location mismatch")
+                    or row.get("country_name") not in ("", "India")):
+                raise _error("Capgemini India filter/country mismatch")
             if row.get("brand") not in CAPGEMINI_BRANDS:
                 message = "Unverified Capgemini group brand skipped: " + str(row.get("brand"))
                 if message not in http.discovery_errors:
@@ -366,9 +370,10 @@ def capgemini(company, http):
                 raise _error("Capgemini feed contains an inactive/unknown-status record")
             http.allowed(url)
             if _candidate(title):
-                jobs.append(Job(company.name, identifier, title, url, row["location"],
+                jobs.append(Job(company.name, identifier, title, url, _string(row, "location"),
                                 text(_string(row, "description")),
-                                employment=row.get("contract_type"), country="India",
+                                employment=row.get("contract_type"),
+                                country=row.get("country_name") or None,
                                 level=row.get("experience_level"), source_kind="capgemini"))
         offset += min(PAGE_SIZE, total - offset)
     http.enumerated = len(seen)

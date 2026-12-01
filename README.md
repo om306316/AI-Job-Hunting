@@ -126,6 +126,9 @@ readers and native detail/application checks. Capgemini's Permanent contract
 does not establish full-time employment. Verified Capgemini, Engineering and
 Invent recruiting brands share the same feed; any other brand is skipped with
 explicit incomplete coverage rather than discarding later verified records.
+India locations outside the preferred-city matcher do not abort the feed;
+native job-detail countries, not the posting locale, establish an otherwise
+unrecognized city's country.
 Publicis counts location documents,
 not necessarily distinct requisitions. Thoughtworks' employer-linked jobs array
 and exact UUID application pages are read, but its missing completeness total

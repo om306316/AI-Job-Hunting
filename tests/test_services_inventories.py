@@ -192,7 +192,7 @@ class ServicesInventoriesTests(unittest.TestCase):
         self.assertTrue(any("unique count" in message for message in result.errors))
 
     def test_capgemini_rejects_bad_query_country_status_brand_identity_and_scope(self):
-        for field, value in (("country_code", "en-us"), ("location", "London"),
+        for field, value in (("country_code", "en-us"),
                              ("country_name", "United States"), ("status", "0"),
                              ("ref", "999-en_GB"),
                              ("apply_job_url", "https://careers.capgemini.com/search/"),
@@ -212,6 +212,23 @@ class ServicesInventoriesTests(unittest.TestCase):
         self.assertEqual(len(jobs), 3)
         self.assertEqual(http.discovery_errors, [])
         self.assertEqual(http.seen_count, 3)
+
+    def test_capgemini_other_india_cities_do_not_abort_or_infer_country_from_locale(self):
+        nonsoftware = dict(cap_row(1, "Cement Manufacturing Industry Consultant"),
+                           location="Gandhinagar")
+        candidate = dict(cap_row(2), location="Gandhinagar")
+        http = fixture(CAP, [cap_page([nonsoftware, candidate])],
+                       [cap_detail(candidate, "FULL_TIME")])
+        result = collect(CAP, http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("complete", 2, 1))
+        self.assertEqual(result.jobs[0].country, "India")
+        self.assertEqual(http.get.call_count, 1)
+        raw = cap_detail(candidate)[1]
+        http = fixture(CAP, [cap_page([candidate])], [(candidate["apply_job_url"], raw)])
+        jobs, _ = capgemini(CAP, http)
+        self.assertIsNone(jobs[0].country)
+        self.assertEqual(jobs[0].rejection, "India location unverified; remote alone is insufficient")
+        self.assertIn("India location unverified", http.discovery_errors[0])
 
     def test_unverified_group_brand_does_not_discard_later_verified_employer_records(self):
         rows = [dict(cap_row(1), brand="Unverified affiliate"), cap_row(2)]
