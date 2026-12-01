@@ -2265,13 +2265,19 @@
     },
     {
       "company": "eBay",
-      "career_url": "https://careers.ebayinc.com/",
-      "reader": "portal",
-      "board": null,
+      "career_url": "https://jobs.ebayinc.com/us/en/search-results",
+      "reader": "phenom",
+      "board": "EBAEBAUS",
       "additional_urls": [],
       "discovery_reference": "https://careers.ebayinc.com/",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "Official replacement portal and EBAEBAUS tenant verified; the old careers homepage returned HTTP 403.",
+        "Read-only same-origin widgets query returned all 88 distinct India postings locally; no inference from the US interface locale.",
+        "Fresh exact native details must declare OPEN/public external status and publish the exact requisition-bound eBay application route; unknown employment stays unavailable.",
+        "Native OPEN sample rendered an enabled Apply Now button. Unrendered HTML also contains a closed-job fallback template, which is not the live posting state.",
+        "This reader does not establish support for other Phenom employers or replace per-run cloud coverage results."
+      ]
     },
     {
       "company": "Booking.com",

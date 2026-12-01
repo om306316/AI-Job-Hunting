@@ -353,6 +353,9 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind == "phenom":
+        from .phenom import verify as verify_phenom
+        return verify_phenom(job, http, cached_page)
     if job.source_kind == "globallogic":
         from .globallogic import verify as verify_globallogic
         return verify_globallogic(job, http, cached_page)
@@ -1470,7 +1473,7 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         coverage.scope = "india_location_query"
     elif company.kind == "sensehq":
         coverage.scope = "india_department_with_verified_job_locations"
-    elif company.kind in ("capgemini", "publicis_sapient", "successfactors"):
+    elif company.kind in ("capgemini", "publicis_sapient", "successfactors", "phenom"):
         coverage.scope = "india_country_filter"
     elif company.kind == "thoughtworks":
         coverage.scope = "published_array_without_total"
@@ -1544,6 +1547,10 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "globallogic":
             from .globallogic import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
+        elif company.kind == "phenom":
+            from .phenom import inventory
             jobs, source = inventory(company, http)
             complete, errors = True, []
         elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay",

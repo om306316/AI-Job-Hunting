@@ -95,7 +95,7 @@ COMPANIES = (
             trusted_hosts=("www.apply.deshawindia.com",)),
     Company("IBM", "https://www.ibm.com/careers/search", "ibm",
             trusted_hosts=("www-api.ibm.com", "careers.ibm.com")),
-    Company("eBay", "https://careers.ebayinc.com/"),
+    Company("eBay", "https://jobs.ebayinc.com/us/en/search-results", "phenom", "EBAEBAUS"),
     Company("Booking.com", "https://careers.booking.com/"),
     Company("Dell Technologies", "https://enterpriseplatform.dell.com/hcmUI/CandidateExperience/en/sites/careers",
             "oracle", "CX_1001", trusted_hosts=("enterpriseplatform.dell.com",)),

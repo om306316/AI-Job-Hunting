@@ -160,6 +160,23 @@ native IRC identities against exact job details and enabled application forms.
 Visible publication dates, role sections and experience fields are retained;
 an open form does not establish full-time employment when metadata omits it.
 
+eBay uses its verified replacement `jobs.ebayinc.com` Phenom portal, not the
+blocked legacy careers homepage. Its same-origin read-only widget query explicitly
+selects India and checks echoed filters, totals, unique native IDs and every page;
+the `/us/en` interface locale does not establish a job's country. Fresh exact
+details must match the employer, requisition, canonical route and structured
+posting, declare `OPEN` and public external visibility, and publish the matching
+eBay Workday application route. A browser check confirmed this native contract
+renders an enabled Apply Now button; no application was started. The observed
+Workday `-1` URL suffix was independently checked against native `jobReqId`,
+`posted` and `canApply` metadata; it does not change the stored requisition ID.
+Conflicting native and structured titles remain unverified. Raw HTML also
+contains an unrendered closed-job fallback, so that template is not used to infer
+closure. The reader does not follow Workday application links or bypass its
+pacing, infer full-time employment, invent dates, or assume other Phenom tenants
+share the verified contract. Missing details, changed counts, throttles and
+unverified external-apply flows remain explicit coverage gaps.
+
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
 265/75 scaling is about 45 minutes before added large-inventory and network
