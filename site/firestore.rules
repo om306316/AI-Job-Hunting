@@ -49,6 +49,14 @@ service cloud.firestore {
           : request.resource.data.rejectedAt == null);
       allow delete: if false;
     }
+    match /openingDismissals/{job} {
+      allow read: if reader();
+      allow create, update: if owner()
+        && exists(/databases/$(database)/documents/trackerJobs/$(job))
+        && request.resource.data.keys().hasOnly(['dismissedAt'])
+        && request.resource.data.dismissedAt == request.time;
+      allow delete: if owner();
+    }
     match /refreshRequests/current {
       allow read: if reader();
       allow create, update: if owner()

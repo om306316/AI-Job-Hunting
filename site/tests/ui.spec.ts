@@ -55,6 +55,66 @@ test("open-only loading preserves closed direct/referral history and same-ID reo
   await expect(page.locator('[data-job-id="closed-applied"] .closed')).toHaveText("Closed");
   expect(await application("closed-applied")).toEqual(original);
 });
+test("Opening closed now persists across refreshes without deleting jobs or application history", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const fixture = {
+    company:"Synthetic dismissal fixture",title:"Software Engineer",location:"India",
+    applyUrl:"https://example.com/fixture",experience:"3 years",arrangement:"Unavailable",
+    posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"strong",fitReasons:[],fitScore:50,
+    skills:[],closed:false,description:"Synthetic dismissal fixture, not a real opening.",
+  };
+  for (const id of ["old-id","new-id","direct","referral","both"]) {
+    await put("trackerJobs",id,{...fixture,jobId:id});
+  }
+  const history: Record<string,unknown> = {};
+  for (const method of ["direct","referral","both"]) {
+    await put("applications",method,{
+      applied:true,method,appliedAt:new Date("2025-01-01T00:00:00Z"),
+      rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
+    });
+    await put("openingDismissals",method,{dismissedAt:new Date("2025-01-03T00:00:00Z")});
+    history[method] = await application(method);
+  }
+  const metadata = {syncSchema:1,lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1};
+  await put("trackerMeta","status",metadata);
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(2);
+  const old = page.locator('[data-job-id="old-id"]');
+  await old.getByRole("button",{name:"Opening closed now",exact:true}).click();
+  await expect(old).toHaveCount(0);
+  await expect(page.locator('[data-job-id="new-id"]')).toBeVisible();
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(old).toBeVisible();
+  await expect(page.getByText("Opening restored to your list.")).toBeVisible();
+  await old.getByRole("button",{name:"Opening closed now",exact:true}).click();
+  await expect(old).toHaveCount(0);
+  await expect(page.getByText("Removed from your openings, not from tracker history.")).toBeVisible();
+  const dismissed = await (await fetch(`${base}/openingDismissals/old-id`,{headers:{Authorization:"Bearer owner"}})).json();
+  expect(dismissed.fields.dismissedAt.timestampValue).toBeTruthy();
+  const retained = await (await fetch(`${base}/trackerJobs/old-id`,{headers:{Authorization:"Bearer owner"}})).json();
+  expect(retained.fields.closed.booleanValue).toBe(false);
+  expect((await fetch(`${base}/applications/old-id`,{headers:{Authorization:"Bearer owner"}})).status).toBe(404);
+  await page.reload();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(old).toHaveCount(0);
+  await put("trackerJobs","old-id",{...fixture,jobId:"old-id",title:"Refreshed Software Engineer"});
+  await put("trackerMeta","status",{...metadata,lastRefreshed:"2026-12-01T04:00:00Z"});
+  await page.reload();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator('[data-job-id="new-id"]')).toBeVisible();
+  await expect(old).toHaveCount(0);
+  for (const name of [/^Applied 2/,/^Referral applied 2/]) {
+    await page.getByRole("button",{name}).click();
+    await expect(page.locator(".job-row")).toHaveCount(2);
+    await expect(page.locator('[data-job-id="both"]')).toBeVisible();
+    await expect(page.getByRole("button",{name:"Opening closed now",exact:true})).toHaveCount(0);
+  }
+  for (const method of ["direct","referral","both"]) expect(await application(method)).toEqual(history[method]);
+});
 test("Job Radar shares its visible mark with the browser favicon in both themes", async ({page}) => {
   await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
   await page.emulateMedia({reducedMotion:"reduce"});
@@ -423,6 +483,7 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await expect(page.getByLabel("Application status for viewer-fixture")).toHaveCount(0);
   await expect(page.getByRole("link",{name:/Run refresh on GitHub/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:/Refresh openings/})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Opening closed now",exact:true})).toHaveCount(0);
   await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
   await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
   await expect(page.locator(".job-row")).toHaveCount(1);

@@ -110,10 +110,14 @@ class SyncTests(unittest.TestCase):
         return self.store.save_run(run, [Coverage("Example", status, "official", len(jobs),
                                                   len(jobs), jobs=jobs)])
     def test_sync_idempotent_and_user_fields_never_touched(self):
+        dismissals = {"keep": {"dismissedAt": "2026-12-01T00:00:00Z"}}
+        self.remote.data["openingDismissals"] = dismissals
         self.save(["one"])
         self.assertGreater(sync(self.store, self.remote)["writes"], 0)
         self.assertEqual(sync(self.store, self.remote)["writes"], 0)
         self.assertEqual(self.remote.data["applications"], {"keep": {"applied": True}})
+        self.assertEqual(self.remote.data["openingDismissals"],
+                         {"keep": {"dismissedAt": "2026-12-01T00:00:00Z"}})
     def test_owner_bootstrap_and_refresh_preserve_separate_viewer_membership(self):
         viewers = {"emails": ["viewer@example.com"]}
         self.remote.data["privateConfig"] = {"viewers": viewers}

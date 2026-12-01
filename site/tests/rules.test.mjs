@@ -2,7 +2,7 @@ import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
-import { collection, doc, getDoc, getDocs, setDoc, serverTimestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, serverTimestamp } from "firebase/firestore";
 let env;
 before(async () => {
   env = await initializeTestEnvironment({ projectId: "demo-opening-room", firestore: {
@@ -27,6 +27,7 @@ test("unauthenticated, other accounts and unverified emails cannot read jobs/his
     env.authenticatedContext("password-user",{email:"viewer@example.com",email_verified:true,firebase:{sign_in_provider:"password"}}).firestore()]) {
     await assertFails(getDocs(collection(db,"trackerJobs")));
     await assertFails(getDocs(collection(db,"applications")));
+    await assertFails(getDocs(collection(db,"openingDismissals")));
     await assertFails(getDoc(doc(db,"privateConfig","owner")));
   }
   await assertSucceeds(getDoc(doc(owner(),"trackerJobs","one")));
@@ -79,9 +80,30 @@ test("legacy direct records support all methods without changing history and rej
   await assertSucceeds(setDoc(ref,{applied:false,appliedAt:null,rejectionReceived:false,rejectedAt:null}));
   await assertSucceeds(setDoc(ref,{applied:true,method:"referral",appliedAt:serverTimestamp(),rejectionReceived:false,rejectedAt:null}));
 });
+test("owner can dismiss only existing openings with server timestamps and undo without changing jobs", async () => {
+  const db = owner(), ref = doc(db,"openingDismissals","one");
+  const original = (await getDoc(doc(db,"trackerJobs","one"))).data();
+  await assertSucceeds(setDoc(ref,{dismissedAt:serverTimestamp()}));
+  assert.ok((await getDoc(ref)).data().dismissedAt.toMillis() > 0);
+  for (const data of [{}, {dismissedAt:new Date(0)}, {dismissedAt:serverTimestamp(),closed:true}]) {
+    await assertFails(setDoc(ref,data));
+  }
+  await assertFails(setDoc(doc(db,"openingDismissals","missing"),{dismissedAt:serverTimestamp()}));
+  await assertSucceeds(setDoc(ref,{dismissedAt:serverTimestamp()}));
+  const viewer = owner("viewer@example.com");
+  await assertSucceeds(getDoc(doc(viewer,"openingDismissals","one")));
+  for (const denied of [viewer, owner("other@example.com"), owner("owner@example.com",false),
+    env.unauthenticatedContext().firestore()]) {
+    await assertFails(setDoc(doc(denied,"openingDismissals","one"),{dismissedAt:serverTimestamp()}));
+    await assertFails(deleteDoc(doc(denied,"openingDismissals","one")));
+  }
+  await assertSucceeds(deleteDoc(ref));
+  assert.equal((await getDoc(ref)).exists(),false);
+  assert.deepEqual((await getDoc(doc(db,"trackerJobs","one"))).data(),original);
+});
 test("exact verified Google viewer can read workspace but cannot edit, refresh or enroll anyone", async () => {
   const db = owner("viewer@example.com");
-  for (const name of ["trackerJobs","trackerMeta","applications"]) {
+  for (const name of ["trackerJobs","trackerMeta","applications","openingDismissals"]) {
     await assertSucceeds(getDocs(collection(db,name)));
   }
   await assertSucceeds(getDoc(doc(db,"refreshRequests","current")));
@@ -92,6 +114,7 @@ test("exact verified Google viewer can read workspace but cannot edit, refresh o
     ["applications","one",{applied:true,appliedAt:serverTimestamp(),rejectionReceived:false,rejectedAt:null}],
     ["refreshRequests","current",{requestedAt:serverTimestamp()}],
     ["trackerJobs","one",{title:"forged"}],
+    ["openingDismissals","one",{dismissedAt:serverTimestamp()}],
     ["trackerMeta","status",{complete:999}],
     ["privateConfig","viewers",{emails:["other@example.com"]}],
     ["privateConfig","owner",{email:"viewer@example.com"}],

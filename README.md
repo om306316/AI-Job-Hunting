@@ -715,6 +715,16 @@ never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
 Both application tabs retain search and newest-first application-time ordering.
 
+The owner-only **Opening closed now** button immediately removes that exact
+opening from the workspace's Jobs list. The separate `openingDismissals` record
+persists across reloads and normal tracker refreshes; a different job ID is not
+hidden. The toast offers Undo. This is a workspace dismissal, not a claim that
+the employer closed the role: no tracker/discovery/job records are deleted or
+changed, and Applied/Referral/Both history stays available. Read-only viewers
+see the same filtered openings but cannot dismiss or restore them. Dismissals
+are user-owned and never written by tracker sync. Loading them adds one small
+collection listener (minimum one read when empty), without extra refresh writes.
+
 ### Configure and deploy a dedicated free project
 
 Use a **new Firebase Spark project**, not an existing app's database/ruleset.

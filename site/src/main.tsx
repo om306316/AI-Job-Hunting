@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup, signOut, type User } from "firebase/auth";
-import { collection, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
+import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
 import { emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
@@ -50,6 +50,7 @@ function App() {
   const [authReady, setAuthReady] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Record<string, Application>>({});
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [meta, setMeta] = useState<Meta>({});
   const [requested, setRequested] = useState<Timestamp | null>(null);
   const [tab, setTab] = useState<"jobs" | "applied" | "referral">("jobs");
@@ -88,13 +89,13 @@ function App() {
     return () => { disposed = true; stop?.(); };
   }, []);
   useEffect(() => {
-    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setToast(undefined); setLoading(true); setWorkspaceError("");
+    setJobs([]); setApplications({}); setDismissed(new Set()); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setToast(undefined); setLoading(true); setWorkspaceError("");
     if (!user || !connection) return;
     const confirmed = new Set<string>();
     let readFailed = false, disposed = false;
     const ready = (name: string, fromCache: boolean) => {
       if (!fromCache) confirmed.add(name);
-      if (!disposed && !readFailed && confirmed.size === 5) setLoading(false);
+      if (!disposed && !readFailed && confirmed.size === 6) setLoading(false);
     };
     const failed = (e: Error) => {
       if (disposed) return;
@@ -139,6 +140,10 @@ function App() {
         appRows = Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]));
         haveApplications = true; setApplications(appRows); reconcileJobs();
         ready("applications", snapshot.metadata.fromCache);
+      }, failed),
+      onSnapshot(collection(connection.db, "openingDismissals"), { includeMetadataChanges: true }, snapshot => {
+        setDismissed(new Set(snapshot.docs.map(d => d.id)));
+        ready("dismissals", snapshot.metadata.fromCache);
       }, failed),
       onSnapshot(doc(connection.db, "trackerMeta", "status"), { includeMetadataChanges: true }, snapshot => {
         const data = snapshot.data() || {};
@@ -230,6 +235,20 @@ function App() {
     } catch (e) { setError("Could not save rejection status: " + (e as Error).message); }
     finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
   }
+  async function dismissOpening(job: Job) {
+    if (!canEdit) { setError("Only the workspace owner can remove an opening."); return; }
+    if (!connection || pending.has(job.id)) return;
+    const ref = doc(connection.db, "openingDismissals", job.id);
+    setPending(s => new Set(s).add(job.id));
+    try {
+      await setDoc(ref, { dismissedAt: serverTimestamp() });
+      setToast({ text: "Removed from your openings, not from tracker history.", undo: async () => {
+        await deleteDoc(ref);
+        setToast({ text: "Opening restored to your list." });
+      } });
+    } catch (e) { setError("Could not remove opening: " + (e as Error).message); }
+    finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
+  }
   async function refresh() {
     if (!canEdit) { setError("Only the workspace owner can request a refresh."); return; }
     if (!connection) return;
@@ -240,7 +259,7 @@ function App() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next; localStorage.setItem("opening-theme", next);
   }
-  const open = jobs.filter(j => !j.closed && !applications[j.id]?.applied);
+  const open = jobs.filter(j => !j.closed && !applications[j.id]?.applied && !dismissed.has(j.id));
   const applied = jobs.filter(j => applications[j.id]?.applied);
   const directApplied = applied.filter(j => methodOf(applications[j.id]) !== "referral");
   const referralApplied = applied.filter(j => methodOf(applications[j.id]) !== "direct");
@@ -297,7 +316,7 @@ function App() {
         <button aria-pressed={tab === "applied"} className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{directApplied.length}</span></button>
         <button aria-pressed={tab === "referral"} className={tab === "referral" ? "active" : ""} onClick={() => setTab("referral")}>Referral applied <span>{referralApplied.length}</span></button>
       </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
-      <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here.</p>
+      <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Opening closed now removes a row from this workspace's openings, not the employer site or application history.</p>
       {tab === "jobs" && <>
         <div className="job-filters" role="group" aria-label="Filter jobs">
           <label><span>Company</span><select value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
@@ -330,6 +349,7 @@ function App() {
                 <div className="status-cell" role="cell">
                   {/^https:\/\//.test(job.applyUrl) && <a className="official-apply" href={job.applyUrl} target="_blank" rel="noopener noreferrer">Apply on official site ↗</a>}
                   {canEdit ? <label className="status-select"><span className="tracking-label">Mark in tracker</span><select aria-label={`Application status for ${job.jobId}`} value={!application?.applied ? "not-applied" : methodOf(application) === "direct" ? "applied" : methodOf(application)} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "not-applied" ? null : e.target.value === "applied" ? "direct" : e.target.value as Method)}><option value="not-applied">{application?.applied ? "Reset to not applied" : "Not applied"}</option><option value="applied">Applied</option><option value="referral">Referral applied</option><option value="both">Both</option></select></label> : <span className="viewer-status">{application?.applied ? methodLabel(methodOf(application)) : "Not applied"}</span>}
+                  {canEdit && tab === "jobs" && <button className="dismiss-opening" disabled={pending.has(job.id)} title="Remove only from this workspace's openings. Tracker and application history are kept." onClick={() => dismissOpening(job)}>Opening closed now</button>}
                 </div>
               </article>;
             })}
