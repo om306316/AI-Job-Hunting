@@ -485,9 +485,23 @@ chronological order within a section.
 
 `.github/workflows/refresh.yml` runs plain Python on GitHub-hosted Linux daily
 around **09:00 Asia/Kolkata** (`30 3 * * *` UTC), with manual `workflow_dispatch`.
-GitHub schedules are best-effort and can be delayed; they are not an exact-time
-SLA. Only the default `main` branch runs the schedule. The repository and its
+An off-peak **09:47 Asia/Kolkata** backup (`17 4 * * *` UTC) retries a missed or
+failed morning refresh. GitHub schedules are best-effort and can be delayed or
+dropped; redundant cron entries improve resilience but are not an exact-time
+SLA or an independent scheduler. Only default `main` runs them. The repository and its
 `tracker-state` history branch must remain private.
+
+Before installing dependencies or authenticating to Google, scheduled runs read
+`refresh-success.json` from the durable private state branch. A successful site
+refresh completed today at or after 09:00 IST makes the backup skip collection,
+authentication and writes. A pre-09:00 refresh does not suppress the morning
+refresh; manual dispatch always forces a refresh. The receipt is written only
+after a successful site refresh and zero-write resync, then committed atomically
+with its SQLite history. A failed refresh retains the previous receipt so the
+backup can retry. Invalid/future receipts fail visibly, never silently skip.
+The initial receipt is seeded only from a separately verified successful run,
+not the time of setup. GitHub's existing single-run concurrency covers the
+receipt check as well, so queued triggers see the previous run's committed state.
 
 The workflow uses keyless Google Workload Identity Federation, restricted to
 this repository's numeric ID, owner ID, `main` ref and exact refresh workflow.
@@ -527,8 +541,10 @@ different snapshots, including first-discovery dates; choose one authoritative
 refresh schedule rather than leaving both enabled indefinitely.
 
 GitHub Free private-repository Actions has a shared monthly included-minute
-budget. A 25-minute daily job budget is 775 minutes for 31 scheduled runs,
-before rounding/cleanup, retries/manual runs and other workflows; check current account usage.
+budget. A 25-minute limit for both daily attempts bounds them at 1,550 minutes
+for 31 days; normally one full run and one short skip are expected. At the
+measured 15-minute refresh, a one-minute backup skip projects 496 minutes for
+31 days, before manual runs, rounding/cleanup and other workflows; check account usage.
 Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.

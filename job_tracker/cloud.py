@@ -1,12 +1,74 @@
 """Portable, private cloud state without local email configuration or receipts."""
 import argparse
 import gzip
+import json
+import os
+import re
 import shutil
 import sqlite3
 import tempfile
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
 from .store import StateError, run_lock
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def receipt_time(value):
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise StateError("Invalid successful-refresh receipt timestamp") from exc
+    if parsed.tzinfo is None:
+        raise StateError("Successful-refresh receipt timestamp must include a timezone")
+    return parsed
+
+
+def schedule_decision(receipt, event, current=None):
+    if event == "workflow_dispatch":
+        return True, "Manual refresh requested"
+    if event != "schedule":
+        raise StateError("Unsupported refresh trigger")
+    current = current or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        raise StateError("Schedule decision requires a timezone-aware clock")
+    local = current.astimezone(IST)
+    if local.time() < time(9):
+        return False, "Waiting for 09:00 Asia/Kolkata"
+    receipt = Path(receipt)
+    if not receipt.exists():
+        return True, "No durable successful-refresh receipt"
+    try:
+        value = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StateError("Cannot read successful-refresh receipt") from exc
+    if (not isinstance(value, dict) or value.get("version") != 1
+            or not re.fullmatch(r"[1-9]\d*", str(value.get("github_run_id", "")))):
+        raise StateError("Invalid successful-refresh receipt schema")
+    completed = receipt_time(value.get("completed_at"))
+    if completed > current + timedelta(minutes=5):
+        raise StateError("Successful-refresh receipt is in the future")
+    completed = completed.astimezone(IST)
+    if completed.date() == local.date() and completed.time() >= time(9):
+        return False, "A post-09:00 Asia/Kolkata refresh already succeeded today"
+    return True, "No successful post-09:00 Asia/Kolkata refresh today"
+
+
+def record_success(receipt, run_id, completed=None):
+    if not re.fullmatch(r"[1-9]\d*", str(run_id)):
+        raise StateError("A valid successful GitHub run ID is required")
+    completed = completed or datetime.now(timezone.utc).isoformat()
+    parsed = receipt_time(completed)
+    receipt = Path(receipt)
+    receipt.parent.mkdir(parents=True, exist_ok=True)
+    value = {"version": 1, "github_run_id": str(run_id),
+             "completed_at": parsed.astimezone(timezone.utc).isoformat()}
+    with tempfile.TemporaryDirectory(dir=receipt.parent) as temp:
+        staged = Path(temp) / "refresh-success.json"
+        staged.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
+        staged.replace(receipt)
 
 
 def export_state(directory, output):
@@ -76,11 +138,31 @@ def main():
     restore = commands.add_parser("restore")
     restore.add_argument("--state-dir", required=True)
     restore.add_argument("--input", required=True)
+    decision = commands.add_parser("schedule-decision")
+    decision.add_argument("--receipt", required=True)
+    decision.add_argument("--event", default=os.getenv("GITHUB_EVENT_NAME"))
+    decision.add_argument("--output", default=os.getenv("GITHUB_OUTPUT"))
+    success = commands.add_parser("record-success")
+    success.add_argument("--receipt", required=True)
+    success.add_argument("--run-id", required=True)
+    success.add_argument("--completed-at")
     args = parser.parse_args()
     if args.command == "export":
         export_state(args.state_dir, args.output)
-    else:
+    elif args.command == "restore":
         restore_state(args.input, args.state_dir)
+    elif args.command == "record-success":
+        record_success(args.receipt, args.run_id, args.completed_at)
+    else:
+        refresh, reason = schedule_decision(args.receipt, args.event)
+        if args.output:
+            with Path(args.output).open("a", encoding="utf-8") as output:
+                output.write("refresh={}\n".format(str(refresh).lower()))
+        summary = os.getenv("GITHUB_STEP_SUMMARY")
+        if summary:
+            with Path(summary).open("a", encoding="utf-8") as output:
+                output.write("## Daily refresh decision\n\n" + reason + ".\n\n")
+        print(json.dumps({"refresh": refresh, "reason": reason}))
 
 
 if __name__ == "__main__":

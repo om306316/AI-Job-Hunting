@@ -2,6 +2,9 @@ name: Refresh private job tracker
 on:
   schedule:
     - cron: "30 3 * * *"
+    - cron: "17 4 * * *"
+    # One-date registration check; removed after observing a real schedule event.
+    - cron: "7 6 1 12 *"
   workflow_dispatch:
 concurrency:
   group: private-job-tracker
@@ -29,17 +32,24 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12.12"
-      - run: python -m pip install --disable-pip-version-check -r requirements-site.txt
+      - name: Check durable daily success receipt
+        id: freshness
+        run: python -m job_tracker.cloud schedule-decision --receipt .cloud-state/refresh-success.json
+      - if: steps.freshness.outputs.refresh == 'true'
+        run: python -m pip install --disable-pip-version-check -r requirements-site.txt
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        if: steps.freshness.outputs.refresh == 'true'
         with:
           project_id: opening-room-om306316
           workload_identity_provider: projects/975657918284/locations/global/workloadIdentityPools/github-actions/providers/tracker
           service_account: tracker-actions@opening-room-om306316.iam.gserviceaccount.com
       - name: Restore durable history
         id: restore
+        if: steps.freshness.outputs.refresh == 'true'
         run: python -m job_tracker.cloud restore --input .cloud-state/tracker.sqlite3.gz --state-dir .tracker
       - name: Refresh all companies and sync site only
         id: refresh
+        if: steps.freshness.outputs.refresh == 'true'
         shell: bash
         run: |
           set +e
@@ -62,6 +72,9 @@ jobs:
               for c in coverage:
                   out.write(f"| {c['company']} | {c['status']} | {c['eligible']} |\n")
           PY
+      - name: Record successful site refresh
+        if: steps.refresh.outcome == 'success'
+        run: python -m job_tracker.cloud record-success --receipt .cloud-state/refresh-success.json --run-id "$GITHUB_RUN_ID"
       - name: Persist private history even after sync failure
         if: always() && steps.restore.outcome == 'success'
         shell: bash
@@ -71,6 +84,9 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -- tracker.sqlite3.gz
+          if [ -f refresh-success.json ]; then
+            git add -- refresh-success.json
+          fi
           if ! git diff --cached --quiet; then
             git commit -m "Persist tracker history for run $GITHUB_RUN_ID" -m "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>"
             git push origin HEAD:tracker-state
