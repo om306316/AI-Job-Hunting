@@ -177,6 +177,14 @@ pacing, infer full-time employment, invent dates, or assume other Phenom tenants
 share the verified contract. Missing details, changed counts, throttles and
 unverified external-apply flows remain explicit coverage gaps.
 
+Cadence Design Systems and Analog Devices use the exact Workday boards linked
+from their currently accessible employer careers pages. GlobalFoundries and Lam
+Research use their verified public Eightfold employer domains and native India
+queries. These reuse the existing readers, shared pacing and fresh application
+checks; no additional dependencies, schedule or eligibility changes are needed.
+Observed inventory totals alone are not evidence of qualifying openings or
+complete application verification.
+
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
 265/75 scaling is about 45 minutes before added large-inventory and network

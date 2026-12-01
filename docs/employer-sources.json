@@ -3226,13 +3226,14 @@
     {
       "company": "Lam Research",
       "career_url": "https://lamresearch.eightfold.ai/careers",
-      "reader": "portal",
-      "board": null,
+      "reader": "eightfold",
+      "board": "lamresearch.com",
       "additional_urls": [],
       "discovery_reference": "https://www.lamresearch.com/careers/",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Eightfold public careers page only; structured inventory endpoint not probed or claimed working."
+        "Published _EF_GROUP_ID=lamresearch.com and the native pcsx India query were verified; 120 results and timestamp sort were observed locally.",
+        "Uses the existing globally paced Eightfold reader, fresh detail/application checks and explicit incomplete statuses; discovery totals are not eligible-job counts."
       ]
     },
     {
@@ -3249,32 +3250,30 @@
     },
     {
       "company": "Cadence Design Systems",
-      "career_url": "https://www.cadence.com/en_US/home/company/careers.html",
-      "reader": "portal",
+      "career_url": "https://cadence.wd1.myworkdayjobs.com/External_Careers",
+      "reader": "workday",
       "board": null,
       "additional_urls": [],
-      "discovery_reference": "https://www.cadence.com/en_US/home/company/careers.html",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_reference": "https://www.cadence.com/en_US/home/company/life-at-cadence/careers.html",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official seed returned HTTP 403; no bypass or repeated request.",
-        "Possible anti-bot/interstitial page; links are not inventory verification.",
-        "Official-to-ATS linkage verification failed. Search-index candidate is unverified; no feed/CXS request made, no trusted host added, and no working endpoint claim.",
-        "VERIFICATION FAILED: no usable official careers page plus employer-linked inventory chain could be established within this bounded research. Retain only as an unverified official-seed candidate."
+        "The current employer careers page was accessible and directly linked the exact External_Careers Workday board.",
+        "Native CXS total 695 and published Location_Country India facet 204 were observed; a scoped request returned 204.",
+        "Uses existing shared Workday pacing, native location evidence and fresh posted/canApply checks. Per-run status remains authoritative."
       ]
     },
     {
       "company": "Analog Devices",
-      "career_url": "https://www.analog.com/en/careers.html",
-      "reader": "portal",
+      "career_url": "https://analogdevices.wd1.myworkdayjobs.com/External",
+      "reader": "workday",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.analog.com/en/careers.html",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official portal verification failed: HTTPSConnectionPool(host='www.analog.com', port=443): Read timed out. (read timeout=22)",
-        "Follow-up https://careers.analog.com/ failed: ('Connection aborted.', ConnectionResetError(10054, 'An existing connection was forcibly closed by the remote host', None, 10054, None))",
-        "Official-to-ATS linkage verification failed. Search-index candidate is unverified; no feed/CXS request made, no trusted host added, and no working endpoint claim.",
-        "VERIFICATION FAILED: no usable official careers page plus employer-linked inventory chain could be established within this bounded research. Retain only as an unverified official-seed candidate."
+        "careers.analog.com redirected to the accessible employer careers page, which directly linked analogdevices/External.",
+        "Native CXS total 739 and published locationCountry India facet 70 were observed; a scoped request returned 70.",
+        "Uses existing shared Workday pacing, native location evidence and fresh posted/canApply checks. Per-run status remains authoritative."
       ]
     },
     {
@@ -3432,13 +3431,15 @@
     {
       "company": "GlobalFoundries",
       "career_url": "https://careers.gf.com/careers",
-      "reader": "portal",
-      "board": null,
+      "reader": "eightfold",
+      "board": "globalfoundries.com",
       "additional_urls": [],
       "discovery_reference": "https://gf.com/careers/",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Eightfold public careers page only; structured inventory endpoint not probed or claimed working."
+        "Published _EF_GROUP_ID=globalfoundries.com and native pcsx India query were verified; 62 results and timestamp sort were observed locally.",
+        "One exact native position detail matched public requisition JR-2605842, its canonical employer URL and explicit Full time metadata.",
+        "Uses the existing globally paced Eightfold reader, fresh detail/application checks and explicit incomplete statuses; discovery totals are not eligible-job counts."
       ]
     },
     {
