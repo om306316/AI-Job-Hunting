@@ -513,13 +513,41 @@ Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
 
+Latest verified cloud run:
+[75-company expansion](https://github.com/om306316/AI-Job-Hunting/actions/runs/46567465523)
+completed successfully in **14m28s**, with **42 complete / 28 incomplete / 5 failed**.
+The 20 new watchlist entries had **6 complete / 11 incomplete / 3 failed**;
+none produced a confirmed eligible opening in this run. Complete additions were
+Acko, Morgan Stanley, Tower Research Capital, Graviton Research Capital,
+Optiver and SIG. The other entries retain exact source/metadata/application
+blockers rather than being presented as empty or fully supported inventories.
+The original 55 companies improved from 34 / 13 / 8 to **36 / 17 / 2**.
+
+The measured duration rounds to 15 Actions minutes, projected **465 minutes
+for 31 daily runs**, before manual runs, retries and other account workflows.
+The shared 2,000-minute allowance and 25-minute timeout are unchanged.
+Production metadata confirms all 75 companies; the sync changed one metadata
+document and zero job documents. Its identical cloud resync and an independent
+read-only production comparison both proposed **zero unchanged writes**.
+All **9,316** prior discovery timestamps, **322** accepted/baseline IDs and
+**70** previously open jobs on currently limited sources survived; the live
+site still has **345 known-open jobs**. Private membership and application
+documents were unchanged.
+
+Atlassian completed **213** listings with zero confirmed matches. Its five
+identifiable India software openings require minima of **5, 5, 8, 7 and 7 years**,
+above the unchanged four-year ceiling. The audit fixed employment tokens being
+mixed into locations and recognized "7+ years in software engineering";
+three potential software listings still lack verified India locations, so
+zero confirmed is not a claim that the employer has no suitable hiring.
+
 Previous cloud verification on **2026-12-01 (IST)**:
 [four-reader follow-up](https://github.com/om306316/AI-Job-Hunting/actions/runs/46520167671)
 completed in **9m16s**, checking all **55 companies: 34 complete, 13 incomplete,
 8 failed**. The original 44 changed from the
 [migration baseline](https://github.com/om306316/AI-Job-Hunting/actions/runs/46501877295)
 of **16 / 20 / 8** to **23 / 13 / 8**; all eleven additions completed in the
-real cloud runner. The latest duration rounds to 10 Actions minutes, or
+real cloud runner. That duration rounds to 10 Actions minutes, or
 **310 minutes for 31 daily runs**, against the account's shared 2,000 included
 minutes. This is a projection, not a reservation, remaining-quota statement
 or latency guarantee. The 25-minute timeout is unchanged.
@@ -542,11 +570,11 @@ and comprehensive support is not claimed.
 An [earlier repaired run](https://github.com/om306316/AI-Job-Hunting/actions/runs/46510356407)
 also succeeded with 31 / 21 / 3, illustrating that coverage is run-specific.
 
-Production has **345 known-open jobs**, including retained history, rather than
-only the 263 confirmed matches observed in the latest source run. All 322
+That previous release had **345 known-open jobs**, including retained history, rather than
+only the 263 confirmed matches observed in that source run. All 322
 notified IDs/baseline memberships and all 9,066 previous-release discovery
 timestamps survived. All 78 previously eligible jobs on currently limited sources remained
-open. The latest refresh wrote only one run-metadata document and **zero job
+open. That refresh wrote only one run-metadata document and **zero job
 documents**; its identical follow-up sync and an independent read-only production
 comparison both found **zero unchanged writes**. No email was invoked.
 An earlier identity-endpoint timeout failed visibly while still persisting
