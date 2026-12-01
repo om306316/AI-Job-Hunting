@@ -100,6 +100,8 @@ class Company:
     kind: str = "portal"
     board: Optional[str] = None
     trusted_hosts: Tuple[str, ...] = ()
+    additional_urls: Tuple[str, ...] = ()
+    employer_names: Tuple[str, ...] = ()
 
 
 @dataclass

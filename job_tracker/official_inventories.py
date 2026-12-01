@@ -54,25 +54,30 @@ def checked_total(value):
 def ibm_keyword(company, http):
     final, _ = http.get(company.career_url)
     landing = urlsplit(final)
-    if (company.name != "Confluent" or landing.hostname != "www.ibm.com"
-            or landing.path != "/careers/search"
-            or parse_qs(landing.query).get("q") != ["confluent"]):
-        raise SourceError("Official Confluent-to-IBM keyword search redirect changed")
+    confluent = company.name == "Confluent" and company.kind == "ibm_keyword"
+    ibm = company.name == "IBM" and company.kind == "ibm"
+    if (not (confluent or ibm) or landing.hostname != "www.ibm.com"
+            or landing.path != "/careers/search" or
+            (parse_qs(landing.query).get("q") != ["confluent"] if confluent else bool(landing.query))):
+        raise SourceError("Official " + ("Confluent-to-IBM keyword search" if confluent else
+                                        "IBM inventory landing") + " redirect changed")
+    query = "confluent" if confluent else "*"
     source = "https://www-api.ibm.com/search/api/v2"
     jobs, seen, offset, total = [], set(), 0, None
     progress(http, jobs, source)
-    incomplete(http, "India-filtered IBM keyword query is not an exclusive Confluent inventory; "
-               "only explicitly Confluent-branded roles are considered", "targeted_keyword_query")
+    if confluent:
+        incomplete(http, "India-filtered IBM keyword query is not an exclusive Confluent inventory; "
+                   "only explicitly Confluent-branded roles are considered", "targeted_keyword_query")
     http.application_cache = {}
     while total is None or offset < total:
         payload = {
             "appId": "careers", "scopes": ["careers2"],
             "query": {"bool": {"must": [{"simple_query_string": {
-                "query": "confluent", "fields": ["keywords^1", "body^1", "url^2", "description^2",
+                "query": query, "fields": ["keywords^1", "body^1", "url^2", "description^2",
                                               "h1s_content^2", "title^3", "field_text_01"]}}]}},
             "post_filter": {"term": {"field_keyword_05": "India"}},
             "size": 30, "from": offset, "sort": [{"_score": "desc"}, {"pageviews": "desc"}],
-            "lang": "zz", "localeSelector": {}, "sm": {"query": "confluent", "lang": "zz"},
+            "lang": "zz", "localeSelector": {}, "sm": {"query": query, "lang": "zz"},
             "_source": ["_id", "title", "url", "description", "language", "entitled",
                         "field_keyword_17", "field_keyword_08", "field_keyword_18", "field_keyword_19"],
         }
@@ -101,14 +106,15 @@ def ibm_keyword(company, http):
             seen.add(identifier)
             http.seen_count = len(seen)
             title, summary = text(value["title"]), text(value.get("description", ""))
-            if not (re.search(r"\bConfluent\b", title, re.I)
-                    or re.match(r"At Confluent\b", summary, re.I)):
+            branded = bool(re.search(r"\bConfluent\b", title, re.I)
+                           or re.match(r"At Confluent\b", summary, re.I))
+            if branded != confluent:
                 continue
             if not potential_role(title) or OTHER_LEVEL.search(title):
                 continue
             url = "https://careers.ibm.com/en_US/careers/JobDetail?" + urlencode({"jobId": identifier})
             job = Job(company.name, identifier, title, url, text(value.get("field_keyword_19", "")),
-                      summary, source_kind="ibm_keyword")
+                      summary, source_kind=company.kind)
             jobs.append(job)
             detail_final, raw = http.get(url)
             page = Page(raw)
@@ -121,7 +127,7 @@ def ibm_keyword(company, http):
             detail = structured_job(company, postings[0], detail_final, job)
             if detail.job_id != identifier or detail.url != url:
                 raise SourceError("IBM listed/detail identity mismatch")
-            detail.source_kind = "ibm_keyword"
+            detail.source_kind = company.kind
             # IBM's JSON-LD omits the separate mandatory qualifications section.
             detail.required_qualifications = without_preferred(text(raw))
             detail.arrangement = value.get("field_keyword_17") or detail.arrangement
@@ -200,7 +206,8 @@ def kula(company, http):
     final, raw = http.get(source)
     records = flight_records(raw)
     values = list(objects(records.values()))
-    branded = [v for v in values if str(v.get("company_name", "")).casefold() == company.name.casefold()]
+    names = {name.casefold() for name in (company.name,) + company.employer_names}
+    branded = [v for v in values if str(v.get("company_name", "")).casefold() in names]
     containers = [v for v in values if v.get("accountName") == company.board
                   and isinstance(v.get("jobs"), list) and "departments" in v and "locations" in v]
     if not branded or len(containers) != 1:
@@ -540,4 +547,5 @@ def verify_inventory(job, http):
 
 
 READERS = {"kula": kula, "jibe": jibe, "goldman": goldman, "deshaw": deshaw,
-           "quadeye": quadeye, "optiver": optiver, "juspay": juspay, "ibm_keyword": ibm_keyword}
+           "quadeye": quadeye, "optiver": optiver, "juspay": juspay,
+           "ibm_keyword": ibm_keyword, "ibm": ibm_keyword}

@@ -6,7 +6,9 @@ library are sufficient for discovery; no hosted service, API key, LLM or
 dependency installation is required. Automatic mail additionally requires the
 configured local Outlook account described below.
 
-**All 75 companies are checked on every run, but complete source support is not
+**All 265 employer source entries are checked on every run, covering every name
+in the supplied 249-name roster and preserving the previous 75 sources.
+Complete source support is not
 yet available for every company. Incomplete/failed coverage is never reported as
 "no openings."** The `daily` command can send through locally configured Outlook;
 the other discovery/export commands do not send. The owning Project manages the
@@ -45,7 +47,7 @@ reads. For example, the safe live validation used:
 python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 ```
 
-Every run still dispatches all 75 companies, even when one portal fails.
+Every run dispatches all 265 source entries, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
 Eightfold reads are paced across companies, not independently per worker.
 Microsoft uses deduplicated India keyword queries (software titles and the
@@ -58,9 +60,56 @@ recorded for the next run instead of retrying early.
 
 ## Sources and coverage limits
 
-`job_tracker\companies.py` is the complete 75-company registry, including every
-company in the requested list. Source pages are only discovery seeds unless a
-working official adapter is identified.
+`job_tracker\companies.py` contains the reconciled registry and
+`COMPANY_ALIASES` name-to-source mappings. The independent
+`tests\employer_roster.json` fixture checks every supplied name and all previous
+sources. Source pages are discovery seeds, not a claim that a complete reader
+exists. The source catalog in `docs\employer-sources.json` records discovery
+boundaries; current `latest-coverage.json` results, not discovery HTTP success,
+determine whether each run was complete, incomplete or failed.
+
+The expanded roster includes consulting, banking, semiconductor, industrial
+and AI employers, with the same India/full-time/software-role/experience
+policy. Mastercard was already present; its inclusion does not imply that
+Workday's rate limit has been resolved.
+
+Expedia Group, Walmart and Broadcom reuse the existing Expedia, Walmart Global
+Tech and VMware / Broadcom inventories. Dream Sports uses the already shared
+Dream11 group careers source without changing its historical state key.
+Naukri.com is the Info Edge recruitment brand; only the Info Edge employer
+careers site is checked, never Naukri's third-party job marketplace.
+Deloitte India and USI, KPMG India and Global Services, and the separate NTT
+Limited, Global Data Centers and Business Solutions sources remain distinct.
+The NTT group aggregator and other brands are not silently treated as identical
+inventories. Booking.com, Booking Holdings and the existing Agoda source are
+also separate; Optum's verified India careers entry is not relabeled as the
+entire UnitedHealth Group inventory.
+
+Both employer-published Nike Workday boards and both PwC experienced boards
+are enumerated. Shared listing paths and exact job IDs are deduplicated; a
+failed board makes the company incomplete rather than dropping the other
+board's results. Fidelity Investments and Wells Fargo use their exact tenant
+and site paths on the shared Workday host, with cross-tenant redirects denied.
+The IBM reader uses the observed India-filtered wildcard inventory with exact
+totals/shard checks; explicitly Confluent-branded roles remain with the separate
+Confluent reader. Samsung R&D stays on its Research portal because the broader
+Samsung board has not been proven to be an R&D-only inventory. BMW's verified
+Technology Office page is US-scoped; it is not evidence of an India vacancy.
+
+Many additional sites are still generic HTML/JSON-LD discovery, blocked portals,
+or dynamic inventories requiring a separately verified reader. Such entries
+remain incomplete/failed even when the employer page is reachable. No source
+is declared empty because its client-rendered shell, RSS sentinel or vendor
+gateway returned no records. New traditional bank/asset-management names use
+the existing explicit financial-rank equivalence safeguard.
+
+The full-refresh timeout is now **90 minutes**, not a change in cadence or a
+target runtime. The measured 75-source cloud job took 762 seconds; a simple
+265/75 scaling is about 45 minutes before added large-inventory and network
+variance. The higher ceiling prevents the old 25-minute limit from silently
+cutting off the expanded roster. Eight workers, request/page bounds, shared
+Workday/Eightfold pacing, the two daily cron entries, receipt-based duplicate
+suppression, site-only operation and all user-history/access rules are unchanged.
 
 Live-read, employer-identified Greenhouse feeds are configured for **Stripe,
 Airbnb, Databricks, MongoDB, Cloudflare, Rubrik, Razorpay, Groww, and Harness**.
@@ -71,7 +120,7 @@ for matching employer identity, tenant URLs and actual India postings; Paytm
 uses Lever and the other ten use Greenhouse. A reachable feed does not imply
 that any current role meets the unchanged eligibility policy.
 
-The latest requested roster adds **VMware / Broadcom, Myntra, Juspay, Acko, Navi,
+The earlier 75-source expansion added **VMware / Broadcom, Myntra, Juspay, Acko, Navi,
 Dream11, Goldman Sachs, JPMorgan Chase, Morgan Stanley, Deutsche Bank, Visa,
 Mastercard, American Express, Tower Research Capital, Graviton Research Capital,
 Quadeye, Optiver, SIG, Forcepoint and D. E. Shaw**. Expedia Group is already

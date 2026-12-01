@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from job_tracker.companies import COMPANIES
 from job_tracker.eligibility import evaluate
-from job_tracker.models import Job
+from job_tracker.models import Company, Job
 from job_tracker.official_inventories import (
     deshaw, flight_records, goldman, ibm_keyword, jibe, juspay, kula, optiver, quadeye, verify_inventory,
 )
@@ -85,6 +85,22 @@ def ibm_detail(requisition="123", years=3, employment="FULL_TIME", **changes):
 
 
 class InventoryTests(unittest.TestCase):
+    def test_ibm_full_india_inventory_does_not_relabel_confluent_roles(self):
+        owner = Company("IBM", "https://www.ibm.com/careers/search", "ibm",
+                        trusted_hosts=("www-api.ibm.com", "careers.ibm.com"))
+        detail_url, raw = ibm_detail()
+        raw = raw.replace("Software Engineer II - Confluent", "Software Engineer II")
+        http = http_fixture(owner, [ibm_results([
+            ibm_row("123", "Software Engineer II"),
+            ibm_row("456", "Software Engineer II - Confluent"),
+        ])], [(owner.career_url, "<h1>Search jobs</h1>"), (detail_url, raw)])
+        result = collect(owner, http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("complete", 2, 1))
+        self.assertEqual([(j.company, j.job_id) for j in result.jobs], [("IBM", "123")])
+        payload = http.json.call_args.args[1]
+        self.assertEqual(payload["query"]["bool"]["must"][0]["simple_query_string"]["query"], "*")
+        self.assertEqual(payload["post_filter"], {"term": {"field_keyword_05": "India"}})
+
     def test_ibm_observed_india_pagination_counts_requisitions_not_search_index_ids(self):
         http = ibm_http([ibm_results([ibm_row(i) for i in range(30)], 31),
                          ibm_results([ibm_row(30)], 31)])
@@ -233,6 +249,18 @@ class InventoryTests(unittest.TestCase):
             kula(company("Acko"), http_fixture(company("Acko"), pages=[("https://careers.kula.ai/acko", raw)]))
         with self.assertRaises(SourceError):
             flight_records('<script>self.__next_f.push([1,"1:Tff,short"])</script>')
+
+    def test_kula_legal_name_requires_explicit_verified_identity_configuration(self):
+        owner = Company("Cashfree Payments", "https://careers.kula.ai/cashfree", "kula", "cashfree",
+                        employer_names=("Cashfree Payments India Private Limited",))
+        raw = flight_page({"1": {"site": {
+            "company_name": "Cashfree Payments India Private Limited"}, "container": {
+            "accountName": "cashfree", "jobs": [], "departments": [], "locations": []}}})
+        rows, _ = kula(owner, http_fixture(owner, pages=[(owner.career_url, raw)]))
+        self.assertEqual(rows, [])
+        wrong = raw.replace("India Private Limited", "Unverified Subsidiary")
+        with self.assertRaisesRegex(SourceError, "employer/account"):
+            kula(owner, http_fixture(owner, pages=[(owner.career_url, wrong)]))
 
     def test_jibe_total_checked_india_pages_reject_repeat_and_wrong_country(self):
         owner = company("SIG")

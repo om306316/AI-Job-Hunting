@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from job_tracker.__main__ import connector_payload, export_pending, main
-from job_tracker.companies import COMPANIES
+from job_tracker.companies import COMPANIES, COMPANY_ALIASES
 from job_tracker.digest import render
 from job_tracker.eligibility import evaluate
 from job_tracker.models import Company, Coverage, Job, canonical, text
@@ -34,7 +34,35 @@ def coverage(jobs, status="complete"):
                     sum(j.verified and not j.rejection for j in jobs), [], jobs)
 
 
+class RegistryTests(unittest.TestCase):
+    def test_entire_requested_roster_and_all_previous_sources_remain_reachable(self):
+        roster = json.loads(Path(__file__).with_name("employer_roster.json").read_text(encoding="utf-8"))
+        registered = {c.name: c for c in COMPANIES}
+        self.assertEqual(len(registered), len(COMPANIES))
+        self.assertFalse(set(roster["previous"]) - registered.keys())
+        for requested in roster["requested"]:
+            with self.subTest(company=requested):
+                targets = COMPANY_ALIASES.get(requested, (requested,))
+                self.assertTrue(targets)
+                self.assertFalse(set(targets) - registered.keys())
+        for names in COMPANY_ALIASES.values():
+            self.assertEqual(len(names), len(set(names)))
+        self.assertNotEqual(COMPANY_ALIASES["Deloitte"][0], COMPANY_ALIASES["Deloitte"][1])
+        self.assertNotEqual(registered["Booking.com"].career_url,
+                            registered["Booking Holdings"].career_url)
+        self.assertNotEqual(registered["IBM"].kind, registered["Confluent"].kind)
+
+
 class EligibilityTests(unittest.TestCase):
+    def test_new_bank_roster_keeps_explicit_rank_equivalence_requirement(self):
+        for name in ("Barclays", "HSBC", "Citi", "Wells Fargo", "BNP Paribas",
+                     "Standard Chartered", "Fidelity Investments", "BlackRock"):
+            with self.subTest(company=name):
+                uncertain = job(company=name, title="Associate Software Engineer")
+                self.assertFalse(evaluate(uncertain))
+                self.assertEqual(uncertain.tier, "needs_review")
+                self.assertTrue(evaluate(job(company=name, title="Software Engineer II")))
+
     def test_explicit_level_and_other_india_location(self):
         self.assertTrue(evaluate(job(location="Lucknow, India")))
         self.assertTrue(evaluate(job(title="SDE2", location="India Remote")))
@@ -300,6 +328,48 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(http.enumerated, 21)
         self.assertEqual(http.calls[1][1]["appliedFacets"], {"locationCountry": ["india-country-id"]})
         self.assertEqual(http.calls[2][1]["offset"], 20)
+
+    def test_workday_shared_host_uses_exact_tenant_and_site_not_hostname(self):
+        for tenant, site in (("wf", "wellsfargojobs"), ("fmr", "FidelityCareers")):
+            owner = Company("Example", "https://wd1.myworkdaysite.com/recruiting/" +
+                            tenant + "/" + site, "workday")
+            http = FakeHttp(owner, [{"total": 0, "jobPostings": []}])
+            self.assertEqual(workday(owner, http, owner.career_url)[0], [])
+            expected = "https://wd1.myworkdaysite.com/wday/cxs/" + tenant + "/" + site
+            self.assertEqual(http.calls[0][0], expected + "/jobs")
+            live = Http(owner)
+            live.allowed(expected + "/job/India/123")
+            live.allowed(owner.career_url + "/job/India/123")
+            with self.assertRaisesRegex(SourceError, "Off-tenant"):
+                live.allowed("https://wd1.myworkdaysite.com/wday/cxs/other/" + site + "/jobs")
+            with self.assertRaisesRegex(SourceError, "Off-tenant"):
+                live.allowed("https://wd1.myworkdaysite.com/recruiting/" + tenant + "/OtherSite")
+            with self.assertRaises(SourceError):
+                live.allowed("https://wd2.myworkdaysite.com/recruiting/" + tenant + "/" + site)
+
+    def test_multiple_workday_boards_are_all_enumerated_without_summing_overlaps(self):
+        owner = Company("Nike", "https://nike.wd1.myworkdayjobs.com/nke", "workday",
+                        additional_urls=("https://nike.wd1.myworkdayjobs.com/nke2",))
+        def page(*ids):
+            return {"total": len(ids), "jobPostings": [
+                {"externalPath": "/job/" + str(i), "title": "Accountant"} for i in ids]}
+        http = FakeHttp(owner, [page(1, 2), page(2, 3)])
+        result = collect(owner, http=http)
+        self.assertEqual((result.status, result.seen), ("complete", 3))
+        self.assertEqual(result.scope, "multiple_verified_inventories")
+        self.assertIn("/nke/jobs", http.calls[0][0])
+        self.assertIn("/nke2/jobs", http.calls[1][0])
+        failed = collect(owner, http=FakeHttp(owner, [page(1), {
+            "total": 1, "jobPostings": []}]))
+        self.assertEqual((failed.status, failed.seen), ("incomplete", 1))
+        self.assertIn("ended early", failed.errors[0])
+
+    def test_new_multilabel_employer_domains_do_not_trust_other_companies(self):
+        for suffix in ("co.in", "bank.in"):
+            http = Http(Company("Example", "https://careers.example." + suffix + "/"))
+            http.allowed("https://jobs.example." + suffix + "/123")
+            with self.assertRaises(SourceError):
+                http.allowed("https://careers.other." + suffix + "/123")
 
     def test_workday_capped_search_cannot_claim_complete(self):
         company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")

@@ -45,6 +45,8 @@ OTHER_LEVEL = re.compile(r"\b(?:engineer|developer|sde|staff|mts)\s*[- ,]?(?:iii
 SENIOR = re.compile(r"\b(?:senior|sr\.?)\b", re.I)
 FINANCIAL_RANKS = frozenset((
     "Goldman Sachs", "JPMorgan Chase", "Morgan Stanley", "Deutsche Bank", "American Express",
+    "Barclays", "HSBC", "Citi", "Wells Fargo", "BNP Paribas", "Standard Chartered",
+    "Fidelity Investments", "BlackRock",
     "Tower Research Capital", "Graviton Research Capital", "Quadeye", "Optiver", "SIG", "D. E. Shaw",
 ))
 

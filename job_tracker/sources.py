@@ -35,11 +35,11 @@ ATS_HOSTS = {
 def employer_host(host, seed):
     host, seed = host.lower(), seed.lower()
     # Keep tenant scope on shared Workday domains.
-    if seed.endswith((".myworkdayjobs.com", ".eightfold.ai", ".darwinbox.in", ".mynexthire.com",
-                      ".turbohire.co")):
+    if seed.endswith((".myworkdayjobs.com", ".myworkdaysite.com", ".eightfold.ai",
+                      ".darwinbox.in", ".mynexthire.com", ".turbohire.co")):
         return host == seed
-    # The built-in registry uses known company-owned two-label domains.
-    seed = ".".join(seed.split(".")[-2:])
+    labels = 3 if seed.endswith((".co.in", ".bank.in", ".co.uk", ".com.au")) else 2
+    seed = ".".join(seed.split(".")[-labels:])
     return host == seed or host.endswith("." + seed)
 
 
@@ -72,6 +72,13 @@ class Http:
     def allowed(self, url):
         parts = urlsplit(canonical(url))
         seed = urlsplit(self.company.career_url).hostname
+        if parts.hostname == seed and seed.endswith(".myworkdaysite.com"):
+            tenant, board = workday_coordinates(self.company.career_url)
+            scope = re.escape(tenant) + "/" + re.escape(board)
+            if not (re.match(r"^/wday/cxs/" + scope + r"(?:/|$)", parts.path)
+                    or re.match(r"^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?recruiting/" +
+                                scope + r"(?:/|$)", parts.path)):
+                raise SourceError("Off-tenant Workday shared-host URL", "unverified_portal_redirect")
         if parts.port not in (None, 443):
             raise SourceError("Unexpected URL port")
         if (not employer_host(parts.hostname, seed) and parts.hostname not in ATS_HOSTS
@@ -580,12 +587,50 @@ def ashby(company, http, board):
     return jobs, url
 
 
-def workday(company, http, url):
+def workday_coordinates(url):
     parts = urlsplit(url)
-    tenant = parts.hostname.split(".")[0]
-    board = parts.path.strip("/").split("/")[-1]
+    if parts.hostname.endswith(".myworkdaysite.com"):
+        match = re.fullmatch(r"/(?:[a-z]{2}(?:-[A-Z]{2})?/)?recruiting/"
+                             r"([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)/?", parts.path)
+        if not match:
+            raise SourceError("Workday shared-host tenant/site path unavailable")
+        return match.groups()
+    return parts.hostname.split(".")[0], parts.path.strip("/").split("/")[-1]
+
+
+def workday(company, http, url):
+    if not company.additional_urls:
+        return workday_inventory(company, http, url)
+    jobs, identifiers, errors, failures, completed = [], set(), [], [], 0
+    for inventory in (url,) + company.additional_urls:
+        http.allowed(inventory)
+        try:
+            rows, _ = workday_inventory(company, http, inventory)
+            completed += 1
+        except (SourceError, KeyError, TypeError, ValueError, AttributeError) as exc:
+            errors.append(inventory + ": " + str(exc))
+            failures.append(getattr(exc, "kind", "parser_or_query_error"))
+            rows = getattr(http, "partial_jobs", [])
+        jobs.extend(rows)
+        identifiers.update(getattr(http, "inventory_ids", set()))
+        errors.extend(getattr(http, "discovery_errors", []))
+    http.partial_jobs, http.discovery_errors = jobs, errors
+    http.seen_count = http.enumerated = len(identifiers)
+    http.progress_source = url
+    if failures:
+        http.discovery_failure_kind = failures[0]
+    if not completed:
+        raise SourceError("No verified Workday inventory completed: " + "; ".join(errors),
+                          failures[0] if failures else "source_record_unavailable")
+    return jobs, url
+
+
+def workday_inventory(company, http, url):
+    parts = urlsplit(url)
+    tenant, board = workday_coordinates(url)
     base = "https://" + parts.hostname + "/wday/cxs/" + tenant + "/" + board
     offset, total, summaries, seen = 0, None, [], set()
+    http.inventory_ids = seen
     facets = {}
     http.progress_source = base
     http.partial_jobs = []
@@ -1357,7 +1402,9 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         coverage.scope = "targeted_keyword_queries"
     elif company.kind == "ibm_keyword":
         coverage.scope = "employer_published_keyword_query"
-    elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe"):
+    elif company.additional_urls:
+        coverage.scope = "multiple_verified_inventories"
+    elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe", "ibm"):
         coverage.scope = "india_country_filter"
     elif company.kind in ("google", "oracle"):
         coverage.scope = "india_location_query" if company.kind == "google" else "india_location_facet"
@@ -1405,7 +1452,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         elif company.kind == "oracle":
             jobs, source = oracle(company, http)
             complete, errors = True, []
-        elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay", "ibm_keyword"):
+        elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay",
+                              "ibm_keyword", "ibm"):
             from .official_inventories import READERS
             jobs, source = READERS[company.kind](company, http)
             complete, errors = True, []
