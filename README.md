@@ -152,6 +152,11 @@ these are excluded and coverage remains explicitly incomplete. Native CGI role
 sections, not malformed generic client JSON-LD, establish requirements. Neither
 reader invents posting dates or treats Permanent as full-time.
 
+GlobalLogic follows its published, contiguous India-filtered pages and verifies
+native IRC identities against exact job details and enabled application forms.
+Visible publication dates, role sections and experience fields are retained;
+an open form does not establish full-time employment when metadata omits it.
+
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
 265/75 scaling is about 45 minutes before added large-inventory and network

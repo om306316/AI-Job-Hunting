@@ -353,6 +353,9 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind == "globallogic":
+        from .globallogic import verify as verify_globallogic
+        return verify_globallogic(job, http, cached_page)
     if job.source_kind == "njoyn":
         from .njoyn import verify as verify_njoyn
         return verify_njoyn(job, http, cached_page)
@@ -1437,7 +1440,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         coverage.scope = "employer_published_keyword_query"
     elif company.additional_urls:
         coverage.scope = "multiple_verified_inventories"
-    elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe", "ibm", "njoyn"):
+    elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe", "ibm", "njoyn",
+                          "globallogic"):
         coverage.scope = "india_country_filter"
     elif company.kind in ("google", "oracle"):
         coverage.scope = "india_location_query" if company.kind == "google" else "india_location_facet"
@@ -1515,6 +1519,10 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "njoyn":
             from .njoyn import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
+        elif company.kind == "globallogic":
+            from .globallogic import inventory
             jobs, source = inventory(company, http)
             complete, errors = True, []
         elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay",

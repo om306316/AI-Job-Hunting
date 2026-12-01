@@ -4277,15 +4277,17 @@
     },
     {
       "company": "GlobalLogic",
-      "career_url": "https://www.globallogic.com/in/career-search-page/?location%5B%5D=india",
-      "reader": "portal",
+      "career_url": "https://www.globallogic.com/in/career-search-page/?location=india",
+      "reader": "globallogic",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.globallogic.com/in/careers/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "GlobalLogic India filter",
-        "India-localized /in/ site alone is not a job location filter."
+        "India-localized /in/ site alone is not a job location filter.",
+        "Enumerates published contiguous India-filtered pages; binds exact IRC cards to native requisition/application form fields without submitting them.",
+        "Missing full-time metadata remains unknown even when an application form is present."
       ]
     },
     {
