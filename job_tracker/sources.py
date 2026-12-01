@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from .eligibility import evaluate, potential_role, without_preferred
+from .eligibility import OTHER_LEVEL, evaluate, potential_role, without_preferred
 from .profile import SEARCH_TERMS
 from .models import Company, Coverage, Job, canonical, text
 
@@ -35,7 +35,8 @@ ATS_HOSTS = {
 def employer_host(host, seed):
     host, seed = host.lower(), seed.lower()
     # Keep tenant scope on shared Workday domains.
-    if seed.endswith((".myworkdayjobs.com", ".eightfold.ai", ".darwinbox.in", ".mynexthire.com")):
+    if seed.endswith((".myworkdayjobs.com", ".eightfold.ai", ".darwinbox.in", ".mynexthire.com",
+                      ".turbohire.co")):
         return host == seed
     # The built-in registry uses known company-owned two-label domains.
     seed = ".".join(seed.split(".")[-2:])
@@ -327,6 +328,9 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind in ("goldman", "deshaw"):
+        from .official_inventories import verify_inventory
+        return verify_inventory(job, http)
     if job.source_kind == "sharechat":
         data = http.json(job.verification_url, {
             "source": "careers", "id": "", "code": "", "reqId": int(job.job_id)})
@@ -628,7 +632,7 @@ def workday(company, http, url):
                 http.discovery_errors.append(
                     "Workday requisition {} has no public title/application path".format(fields[0]))
                 continue
-            if potential_role(row["title"]):
+            if potential_role(row["title"]) and not OTHER_LEVEL.search(row["title"]):
                 summaries.append(path)
         offset += len(rows)
         if total > 20000:
@@ -690,7 +694,7 @@ def eightfold(company, http, query=""):
             seen.add(row["id"])
             http.query_seen = seen
             http.seen_count = len(seen)
-            if not potential_role(row["name"]):
+            if not potential_role(row["name"]) or OTHER_LEVEL.search(row["name"]):
                 continue
             detail_url = base + "/api/pcsx/position_details?" + urlencode(
                 {"position_id": row["id"], "domain": company.board, "hl": "en"})
@@ -870,7 +874,11 @@ def atlassian(company, http):
                 metadata = [value.split(" | ") for heading, value in detail_page.heading_details
                             if heading == title and len(value.split(" | ")) >= 2]
                 if metadata:
-                    job.location = "; ".join(metadata[0][1:])
+                    values = metadata[0][1:]
+                    employment = [v for v in values if re.fullmatch(
+                        r"(?:full|part)[- ]time|contract|temporary", v, re.I)]
+                    job.employment = "; ".join(employment) or None
+                    job.location = "; ".join(v for v in values if v not in employment)
                     job.arrangement = "Remote" if "Remote" in job.location else None
         jobs.append(job)
     return jobs, final
@@ -1289,7 +1297,7 @@ def oracle(company, http):
                 raise SourceError("Oracle invalid/repeated requisition ID")
             seen.add(identifier)
             http.seen_count = len(seen)
-            if not potential_role(row["Title"]):
+            if not potential_role(row["Title"]) or OTHER_LEVEL.search(row["Title"]):
                 continue
             detail_url = api + "/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails?" + urlencode({
                 "expand": "all", "onlyData": "true",
@@ -1329,10 +1337,14 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
     coverage = Coverage(company.name, "failed", company.career_url)
     if company.name == "Microsoft":
         coverage.scope = "targeted_keyword_queries"
-    elif company.kind in ("smartrecruiters", "talentbrew"):
+    elif company.kind in ("smartrecruiters", "talentbrew", "goldman", "jibe"):
         coverage.scope = "india_country_filter"
     elif company.kind in ("google", "oracle"):
         coverage.scope = "india_location_query" if company.kind == "google" else "india_location_facet"
+    elif company.kind == "quadeye":
+        coverage.scope = "published_proxy_without_total"
+    elif company.kind == "juspay":
+        coverage.scope = "published_global_flag_feed"
     try:
         if company.kind == "greenhouse":
             jobs, source = greenhouse(company, http, company.board)
@@ -1372,6 +1384,10 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "oracle":
             jobs, source = oracle(company, http)
+            complete, errors = True, []
+        elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay"):
+            from .official_inventories import READERS
+            jobs, source = READERS[company.kind](company, http)
             complete, errors = True, []
         else:
             jobs, source, complete, errors = portal(company, http, max_pages)

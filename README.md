@@ -6,7 +6,7 @@ library are sufficient for discovery; no hosted service, API key, LLM or
 dependency installation is required. Automatic mail additionally requires the
 configured local Outlook account described below.
 
-**All 55 companies are checked on every run, but complete source support is not
+**All 75 companies are checked on every run, but complete source support is not
 yet available for every company. Incomplete/failed coverage is never reported as
 "no openings."** The `daily` command can send through locally configured Outlook;
 the other discovery/export commands do not send. The owning Project manages the
@@ -45,7 +45,7 @@ reads. For example, the safe live validation used:
 python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 ```
 
-Every run still dispatches all 55 companies, even when one portal fails.
+Every run still dispatches all 75 companies, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
 Eightfold reads are paced across companies, not independently per worker.
 Microsoft uses deduplicated India keyword queries (software titles and the
@@ -58,7 +58,7 @@ recorded for the next run instead of retrying early.
 
 ## Sources and coverage limits
 
-`job_tracker\companies.py` is the complete 55-company registry, including every
+`job_tracker\companies.py` is the complete 75-company registry, including every
 company in the requested list. Source pages are only discovery seeds unless a
 working official adapter is identified.
 
@@ -70,6 +70,36 @@ InMobi, New Relic, GitLab, Coinbase and Paytm**. Their live ATS feeds were check
 for matching employer identity, tenant URLs and actual India postings; Paytm
 uses Lever and the other ten use Greenhouse. A reachable feed does not imply
 that any current role meets the unchanged eligibility policy.
+
+The latest requested roster adds **VMware / Broadcom, Myntra, Juspay, Acko, Navi,
+Dream11, Goldman Sachs, JPMorgan Chase, Morgan Stanley, Deutsche Bank, Visa,
+Mastercard, American Express, Tower Research Capital, Graviton Research Capital,
+Quadeye, Optiver, SIG, Forcepoint and D. E. Shaw**. Expedia Group is already
+monitored as Expedia. An added watchlist entry is not a claim of complete support.
+Broadcom, Deutsche Bank, Visa, Mastercard and Forcepoint use their verified
+Workday boards; Morgan Stanley uses its employer-linked Eightfold portal.
+JPMorgan Chase and American Express use employer-published Oracle HCM
+tenant/site pairs. Tower and Graviton use employer-identified Greenhouse boards.
+
+Goldman's Higher GraphQL reader checks the explicit India facet/search totals,
+numeric requisition and public role identities, and fresh `POSTED`/`applyActive`
+state before checking the official application URL. Null employment type is
+not inferred. Acko's Kula reader checks the employer/account, full published
+array and rendered application-link IDs, including UTF-8 byte-counted Flight
+text references and publication/deadline flags. SIG's Jibe reader uses the
+published India country filter, stable totals and external accepting flags.
+Optiver's published JSON reader advances by the actual returned page size,
+checks the unique total and requires official job IDs, not CMS component IDs.
+
+D. E. Shaw reads only the public `regularJobs` array, never the unlisted
+`internalJobs` payload. Its render-generated `datePosted` is not a posting date;
+a generic JavaScript application page does not prove a specific job is accepting.
+Quadeye's published proxy omits upstream total/pagination sentinels, so remains
+incomplete even when its visible records can be read. Juspay's published
+global-flag feed has contradictory counts and no verified India enumeration.
+Myntra's Flutter portal and Navi's TurboHire portal lack a verified anonymous,
+tenant-bound complete inventory contract. Dream11's employer-published Lever
+board returns 404 from its public API; no guessed replacement is accepted.
 
 **PhonePe** now uses its employer-published `PHONEPELIMITED` SmartRecruiters
 tenant, and **ServiceNow** uses `ServiceNow`. SmartRecruiters enumeration uses
@@ -216,6 +246,12 @@ specialties and incidental collaboration with hardware teams do not trigger this
 Otherwise relevant titles without stated experience, including senior titles,
 go in a separate **needs-review** tier, never the email outbox. India, explicit
 full-time employment and live application verification are still mandatory.
+For the newly monitored banks and trading firms, Analyst, Associate, Vice
+President and generic software ranks are not mapped to SDE2 from years alone.
+Otherwise eligible roles require an explicit intermediate/Engineer II mapping
+to be confirmed; ambiguous corporate ranks remain in needs-review, and all
+normal country, experience, employment and accepting-application gates still
+apply. Vice-president ambiguity is not overridden by an II token elsewhere.
 When a feed omits employment type, matching official JobPosting metadata is
 checked before rejecting it as unavailable. Known feed IDs may join ID-less
 detail metadata only by exact title and the same official ID-bearing URL.
@@ -409,7 +445,12 @@ worktree with the same local configuration and state, not send a separate email
 itself. Blocked/incomplete portals still need adapter improvements; their
 coverage note must not be interpreted as no jobs.
 
-## Opening Room website (Firebase Spark)
+## Job Radar website (Firebase Spark)
+
+The public name is **Job Radar**, with an original radar sweep/return mark in
+the header and the actual `/job-radar.svg` browser favicon. The existing Hosting
+URL, Firebase project identifiers, private membership and stored data are
+unchanged by the rebrand.
 
 Within each of the three existing Jobs sections, rows are **newest posted first**.
 Only explicit valid ISO dates/timestamps or named-month official dates are used.
@@ -472,7 +513,7 @@ Keep paid Actions usage disabled and never attach a payment method for this
 tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
 
-Latest cloud verification on **2026-12-01 (IST)**:
+Previous cloud verification on **2026-12-01 (IST)**:
 [four-reader follow-up](https://github.com/om306316/AI-Job-Hunting/actions/runs/46520167671)
 completed in **9m16s**, checking all **55 companies: 34 complete, 13 incomplete,
 8 failed**. The original 44 changed from the

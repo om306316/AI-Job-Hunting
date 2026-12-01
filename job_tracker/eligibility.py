@@ -28,7 +28,7 @@ NUMBER = r"(?:\d{1,2}|" + "|".join(NUMBER_WORDS) + ")"
 YEARS = re.compile(
     r"\b(" + NUMBER + r")(?:\s*(?:-|\u2013|\u2014|to)\s*(" + NUMBER + r"))?"
     r"\s*(\+|plus|or more|minimum)?"
-    r"\s*(?:years?|yrs?)(?:['\u2019])?(?:\s+of)?\s+"
+    r"\s*(?:years?|yrs?)(?:['\u2019])?(?:\s+(?:of|in))?\s+"
     r"(?:relevant\s+|related\s+|work\s+|professional\s+|hands[- ]on\s+|non-internship\s+)*"
     r"(?:experience|software|development|programming|(?:technical\s+)?engineering|"
     r"building|design(?:ing)?|architecture|coding|working|"
@@ -43,6 +43,10 @@ SPECIALTY = re.compile(
     r"software (?:test|quality)|test engineer|engineer in test|test automation)\b", re.I)
 OTHER_LEVEL = re.compile(r"\b(?:engineer|developer|sde|staff|mts)\s*[- ,]?(?:iii|iv|v|[3-9])\b", re.I)
 SENIOR = re.compile(r"\b(?:senior|sr\.?)\b", re.I)
+FINANCIAL_RANKS = frozenset((
+    "Goldman Sachs", "JPMorgan Chase", "Morgan Stanley", "Deutsche Bank", "American Express",
+    "Tower Research Capital", "Graviton Research Capital", "Quadeye", "Optiver", "SIG", "D. E. Shaw",
+))
 
 
 def potential_role(title):
@@ -145,7 +149,12 @@ def evaluate(job: Job, require_verified=True) -> bool:
     level = LEVEL2.search(job.title)
     metadata_level = re.search(r"\b(mid[- ]level|intermediate|sde\s*2|engineer\s*ii)\b",
                                job.level or "", re.I)
-    review = False
+    # Corporate banking/trading ranks are not portable software-engineering levels.
+    rank_review = job.company in FINANCIAL_RANKS and (
+        not (level or metadata_level) or re.search(
+            r"\b(?:vice president|v\.?p\.?|a\.?v\.?p\.?)\b",
+            job.title + " " + (job.level or ""), re.I))
+    review = bool(rank_review)
     if job.minimum_experience is not None:
         job.evidence.append("Stated required minimum: {} years (target up to 4)".format(job.minimum_experience))
     elif (level or metadata_level) and not SENIOR.search(job.title):
@@ -165,6 +174,7 @@ def evaluate(job: Job, require_verified=True) -> bool:
     job.tier = "needs_review" if review else "confirmed"
     classify(job)
     if review:
-        job.rejection = "Needs review: stated required experience unavailable"
+        job.rejection = ("Needs review: banking/trading rank has no explicit SDE2-equivalent mapping"
+                         if rank_review else "Needs review: stated required experience unavailable")
         return False
     return True
