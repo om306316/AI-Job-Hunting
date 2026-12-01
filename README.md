@@ -534,6 +534,23 @@ tracker. Spark's Firestore quotas also apply. Cloud datacenter portal coverage
 may differ from the PC and is recorded per company in each Actions summary.
 
 Latest verified cloud run:
+[five-source Playwright follow-up](https://github.com/om306316/AI-Job-Hunting/actions/runs/46573726447)
+completed successfully in **14m28s**, with **42 complete / 23 incomplete / 10 failed**.
+Confluent now enumerates 11 India keyword hits, honestly incomplete with zero
+confirmed matches; Broadcom reached 40 listings before 429 and remains incomplete.
+Forcepoint still receives 429, Navi has the documented dynamic-template/client
+authorization boundary, and Eternal publishes no public Zomato inventory.
+Seven other Workday sources returned 429 before progress in this run; MongoDB
+recovered to complete. No repeated run was launched to hide that variability.
+The sync made one metadata write and zero job writes; identical cloud resync and
+an independent production read-only comparison both proposed zero unchanged
+writes. All 9,804 prior discovery timestamps, 322 accepted/baseline IDs and 68
+previously open jobs on currently limited sources were preserved. Private
+membership and application documents were unchanged. The run rounds to 15
+Actions minutes, projected **465 minutes for 31 daily runs**, before manual runs,
+retries and other account workflows; the 25-minute timeout is unchanged.
+
+75-company expansion baseline:
 [75-company expansion](https://github.com/om306316/AI-Job-Hunting/actions/runs/46567465523)
 completed successfully in **14m28s**, with **42 complete / 28 incomplete / 5 failed**.
 The 20 new watchlist entries had **6 complete / 11 incomplete / 3 failed**;
