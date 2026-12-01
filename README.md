@@ -291,6 +291,16 @@ job links from the candidate-site root rather than appending to a filtered
 application-acceptance evidence. Missing full-time metadata on otherwise eligible
 Google/Oracle roles keeps coverage incomplete, even after full enumeration.
 
+For bounded cloud diagnostics after a reader change, manually dispatch
+`gh workflow run verify-sources.yml -f adapter=oracle` (or another registered
+adapter kind). This checks every source using that adapter with the normal
+request pacing, without career-site/Firebase credentials, SQLite, site writes
+or notifications.
+It shares the refresh concurrency group to avoid overlapping scans, has no
+schedule, and preserves per-source incomplete/failed results even when the
+diagnostic job itself finishes successfully. Daily refreshes still check all
+registered companies.
+
 Remaining portals use read-only official HTML/JSON-LD discovery and published
 ATS links. Generic discovery honors HTML `<base>` links.
 Generic HTML discovery follows a bounded set of career/detail links but

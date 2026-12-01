@@ -1,0 +1,75 @@
+name: Verify public source readers
+on:
+  workflow_dispatch:
+    inputs:
+      adapter:
+        description: Registry adapter kind to check without updating tracker state or the site
+        required: true
+        default: oracle
+        type: string
+concurrency:
+  group: private-job-tracker
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_ADAPTER: ${{ inputs.adapter }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12.12"
+      - name: Check official sources without tracker state or site credentials
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, time
+          from concurrent.futures import ThreadPoolExecutor
+          from pathlib import Path
+          from job_tracker.companies import COMPANIES
+          from job_tracker.sources import Http, collect
+
+          adapter = os.environ["SOURCE_ADAPTER"]
+          selected = [company for company in COMPANIES if company.kind == adapter]
+          if not selected:
+              raise SystemExit("No registered sources use adapter: " + adapter)
+
+          def probe(company):
+              http = Http(company, timeout=15)
+              started = time.monotonic()
+              coverage = collect(company, timeout=15, max_pages=8, http=http)
+              return {
+                  "company": company.name, "source": coverage.source,
+                  "status": coverage.status, "seen": coverage.seen,
+                  "eligible": coverage.eligible, "needs_review": coverage.needs_review,
+                  "failure_kind": coverage.failure_kind, "errors": coverage.errors,
+                  "http_attempts": http.request_count,
+                  "wait_seconds": round(http.wait_seconds, 3),
+                  "seconds": round(time.monotonic() - started, 3),
+              }
+
+          with ThreadPoolExecutor(max_workers=4) as pool:
+              rows = list(pool.map(probe, selected))
+          result = {
+              "diagnostic": "official_sources_read_only", "adapter": adapter,
+              "source_head": os.environ["GITHUB_SHA"],
+              "companies_checked": len(rows), "coverage": rows,
+          }
+          rendered = json.dumps(result, indent=2)
+          print(rendered)
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text(
+              "# Read-only source diagnostics\n\nExecution success does not mean complete "
+              "coverage. Per-company results below retain missing metadata, parser and access "
+              "failures. No tracker state, site records or notifications were changed.\n\n"
+              "```json\n" + rendered + "\n```\n", encoding="utf-8")
+          incomplete = sum(row["status"] != "complete" for row in rows)
+          if incomplete:
+              print("::warning::{} of {} checked sources remain incomplete or failed."
+                    .format(incomplete, len(rows)))
+          PY
