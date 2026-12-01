@@ -192,7 +192,7 @@ COMPANIES = (
     Company("Texas Instruments", "https://careers.ti.com/en/sites/CX"),
     Company("Micron", "https://micron.wd1.myworkdayjobs.com/External", "workday"),
     Company("Applied Materials", "https://jobs.appliedmaterials.com/"),
-    Company("Lam Research", "https://lamresearch.eightfold.ai/careers", "eightfold", "lamresearch.com"),
+    Company("Lam Research", "https://careers.lamresearch.com/careers", "eightfold", "lamresearch.com"),
     Company("Synopsys", "https://careers.synopsys.com/"),
     Company("Cadence Design Systems", "https://cadence.wd1.myworkdayjobs.com/External_Careers", "workday"),
     Company("Analog Devices", "https://analogdevices.wd1.myworkdayjobs.com/External", "workday"),

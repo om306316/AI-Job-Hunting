@@ -179,7 +179,7 @@ unverified external-apply flows remain explicit coverage gaps.
 
 Cadence Design Systems and Analog Devices use the exact Workday boards linked
 from their currently accessible employer careers pages. GlobalFoundries and Lam
-Research use their verified public Eightfold employer domains and native India
+Research use their verified employer-owned Eightfold careers origins and native India
 queries. These reuse the existing readers, shared pacing and fresh application
 checks; no additional dependencies, schedule or eligibility changes are needed.
 Observed inventory totals alone are not evidence of qualifying openings or

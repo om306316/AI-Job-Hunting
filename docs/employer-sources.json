@@ -3225,7 +3225,7 @@
     },
     {
       "company": "Lam Research",
-      "career_url": "https://lamresearch.eightfold.ai/careers",
+      "career_url": "https://careers.lamresearch.com/careers",
       "reader": "eightfold",
       "board": "lamresearch.com",
       "additional_urls": [],
@@ -3233,6 +3233,7 @@
       "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
         "Published _EF_GROUP_ID=lamresearch.com and the native pcsx India query were verified; 120 results and timestamp sort were observed locally.",
+        "The corporate careers page directly links careers.lamresearch.com/careers; this canonical origin exposes the same verified employer-domain India API and avoids off-origin public posting links without expanding trusted hosts.",
         "Uses the existing globally paced Eightfold reader, fresh detail/application checks and explicit incomplete statuses; discovery totals are not eligible-job counts."
       ]
     },
