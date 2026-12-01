@@ -3712,12 +3712,15 @@
     {
       "company": "HSBC",
       "career_url": "https://portal.careers.hsbc.com/careers?location=India",
-      "reader": "portal",
-      "board": null,
+      "reader": "eightfold_apply",
+      "board": "hsbc.com",
       "additional_urls": [],
       "discovery_reference": "https://www.hsbc.com/careers",
       "discovery_status": "verified_inventory",
-      "known_scope_or_blockers": []
+      "known_scope_or_blockers": [
+        "Verified apply-v2 India inventory, distinct from pcsx; exact requisitions use the published read-only open gate.",
+        "A fully enumerated inventory with no matching software titles is not an absence of employer vacancies."
+      ]
     },
     {
       "company": "Citi",
@@ -3803,14 +3806,15 @@
     {
       "company": "Bloomberg",
       "career_url": "https://bloomberg.avature.net/careers/SearchJobs",
-      "reader": "portal",
+      "reader": "avature",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.bloomberg.com/company/careers/",
-      "discovery_status": "inventory_observed_linkage_partial",
+      "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "Bloomberg Avature careers site only; do not merge unrelated Bloomberg-branded businesses.",
-        "No employer-domain outbound link to Avature could be read from the challenged corporate careers page. Reverse branding/links and a public inventory were observed; retain this limitation in onboarding."
+        "Browser verification on 2026-12-01 read https://www.bloomberg.com/company/what-we-do/ after the careers-page redirect. Its Search jobs link points to https://bloomberg.avature.net/en_US/careers/SearchJobs, which was followed and normalized to the configured /careers/SearchJobs portal.",
+        "Enumerates published Avature ranges and exact native posting IDs, preserving the listing country and matching detail location. Employment/posting dates remain unknown when not published."
       ]
     },
     {
@@ -3970,27 +3974,29 @@
     {
       "company": "Deloitte India",
       "career_url": "https://southasiacareers.deloitte.com/go/Deloitte-India/718244/",
-      "reader": "portal",
+      "reader": "successfactors",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://southasiacareers.deloitte.com/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "Deloitte India (South Asia site)",
-        "Two independent recruiting inventories; South Asia is not synonymous with USI."
+        "Two independent recruiting inventories; South Asia is not synonymous with USI.",
+        "Enumerates explicit SAP ranges/totals and native posting IDs; public details may not establish full-time employment."
       ]
     },
     {
       "company": "Deloitte USI",
-      "career_url": "https://usijobs.deloitte.com/en_US/careersUSI/SearchJobs?3_225_3=2183951",
-      "reader": "portal",
+      "career_url": "https://usijobs.deloitte.com/en_US/careersUSI/SearchJobs",
+      "reader": "avature",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://southasiacareers.deloitte.com/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
-        "Deloitte US-India Offices (experienced)",
-        "Two independent recruiting inventories; South Asia is not synonymous with USI."
+        "Deloitte US-India Offices; the published unfiltered Back to search results URL enumerates all categories, not only the earlier Experienced filter.",
+        "Two independent recruiting inventories; South Asia is not synonymous with USI.",
+        "Exact Avature posting IDs, native pagination totals, visible job title/location/body and requisition-bound Apply Now links are checked. Empty structured employmentType is unavailable, not full-time."
       ]
     },
     {
@@ -4012,15 +4018,17 @@
     },
     {
       "company": "EY",
-      "career_url": "https://careers.ey.com/ey/search/?optionsFacetsDD_country=IN",
-      "reader": "portal",
+      "career_url": "https://careers.ey.com/ey/search/?q=&sortColumn=referencedate&sortDirection=desc&optionsFacetsDD_country=IN",
+      "reader": "successfactors",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.ey.com/en_in/careers",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "EY experienced recruitment, India facet",
-        "GDS and India member-firm positions share one SuccessFactors search. A GDS keyword query is not an authoritative legal-entity filter."
+        "GDS and India member-firm positions share one SuccessFactors search. A GDS keyword query is not an authoritative legal-entity filter.",
+        "Uses the employer-published sorted first-page query; the shorter seed returned a differently cached total. Range/total drift remains incomplete, never ignored.",
+        "Public SAP details may not establish full-time employment."
       ]
     },
     {
@@ -4054,14 +4062,17 @@
     {
       "company": "Capgemini",
       "career_url": "https://www.capgemini.com/in-en/careers/",
-      "reader": "portal",
+      "reader": "capgemini",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.capgemini.com/in-en/careers/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "Capgemini India job search",
-        "Jobstream records have a brand field. Do not equate every group brand with a separate verified employer."
+        "Jobstream records have a brand field. Do not equate every group brand with a separate verified employer.",
+        "Capgemini, Capgemini Engineering and Capgemini Invent are included as verified recruiting brands on the same employer feed; other brands are not silently admitted. Official group-careers linkage: https://www.capgemini.com/fr-fr/carrieres/ and https://www.capgemini.com/careers/career-paths/careers-at-capgemini-engineering/.",
+        "Checks exact Jobstream totals and pages, then native application pages. Permanent is not evidence of full-time; indexed_at is not a posting date.",
+        "Detail-verification safety bounds are explicit incomplete coverage, not omitted candidates."
       ]
     },
     {
@@ -4148,14 +4159,15 @@
     {
       "company": "LTIMindtree",
       "career_url": "https://careers.ltm.com/search/?optionsFacetsDD_country=IN",
-      "reader": "portal",
+      "reader": "successfactors",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://careers.ltm.com/go/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "LTM India search",
-        "LTM portal retains ltimindtree.com links. This is not L&T Technology Services (LTTS)."
+        "LTM portal retains ltimindtree.com links. This is not L&T Technology Services (LTTS).",
+        "Enumerates explicit SAP ranges/totals and native posting IDs; public details may not establish full-time employment."
       ]
     },
     {
@@ -4226,26 +4238,29 @@
     {
       "company": "Thoughtworks",
       "career_url": "https://www.thoughtworks.com/en-in/careers",
-      "reader": "portal",
+      "reader": "thoughtworks",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.thoughtworks.com/en-in/careers",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
-        "Thoughtworks job service"
+        "Thoughtworks job service",
+        "Employer-linked published jobs array and exact UUID application pages; no independent completeness total, so enumeration remains incomplete.",
+        "Observed job details do not establish full-time employment; updatedAt is not a posting date."
       ]
     },
     {
       "company": "Publicis Sapient",
       "career_url": "https://careers.publicissapient.com/",
-      "reader": "portal",
+      "reader": "publicis_sapient",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://careers.publicissapient.com/",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "Publicis Sapient India",
-        "Sapient-specific endpoint; do not substitute all Publicis Groupe jobs or rely on third-party ATS slug guesses."
+        "Sapient-specific endpoint; do not substitute all Publicis Groupe jobs or rely on third-party ATS slug guesses.",
+        "Enumerates exact Solr location documents, not a purported unique-requisition count; validates native detail component and requisition-bound iCIMS application target."
       ]
     },
     {
@@ -4302,13 +4317,14 @@
     {
       "company": "Birlasoft",
       "career_url": "https://jobs.birlasoft.com/go/India/684744/",
-      "reader": "portal",
+      "reader": "successfactors",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.birlasoft.com/careers",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
-        "Birlasoft India category"
+        "Birlasoft India category",
+        "Enumerates explicit SAP ranges/totals and native posting IDs; public details may not establish full-time employment."
       ]
     },
     {

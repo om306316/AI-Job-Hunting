@@ -113,6 +113,34 @@ is declared empty because its client-rendered shell, RSS sentinel or vendor
 gateway returned no records. New traditional bank/asset-management names use
 the existing explicit financial-rank equivalence safeguard.
 
+Dedicated SAP HTML readers now enumerate Deloitte India, EY, LTIMindtree and
+Birlasoft using displayed ranges/totals, published pagination links, semantic
+job metadata and exact native application IDs. They do not infer full-time
+employment when public details omit it. EY uses its published sorted first-page
+query to avoid mixing differently cached seed/search totals; any remaining
+total drift or identical repeated listings remains explicitly incomplete, while
+bounded enumeration and exact application checks continue for usable records.
+
+Capgemini's Jobstream and Publicis Sapient's Solr feeds have dedicated paginated
+readers and native detail/application checks. Capgemini's Permanent contract
+does not establish full-time employment. Verified Capgemini, Engineering and
+Invent recruiting brands share the same feed; any other brand is skipped with
+explicit incomplete coverage rather than discarding later verified records.
+Publicis counts location documents,
+not necessarily distinct requisitions. Thoughtworks' employer-linked jobs array
+and exact UUID application pages are read, but its missing completeness total
+and employment metadata remain explicit limitations. HSBC uses the separately
+verified Eightfold apply-v2 India inventory and read-only open gate, sharing
+the existing global three-second Eightfold pacing. Other Eightfold employers
+are not switched to this contract without evidence.
+
+Deloitte USI and Bloomberg use their published Avature pagination and exact
+native posting/application IDs, with separate employer/portal boundaries.
+USI's unfiltered search preserves all experience categories for the shared
+eligibility checks. Bloomberg's corporate-page outbound link and its locale
+redirect were verified in the browser; this is not merely reverse ATS branding.
+Missing employment metadata remains unavailable rather than inferred.
+
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
 265/75 scaling is about 45 minutes before added large-inventory and network

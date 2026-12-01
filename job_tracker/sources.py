@@ -36,7 +36,7 @@ def employer_host(host, seed):
     host, seed = host.lower(), seed.lower()
     # Keep tenant scope on shared Workday domains.
     if seed.endswith((".myworkdayjobs.com", ".myworkdaysite.com", ".eightfold.ai",
-                      ".darwinbox.in", ".mynexthire.com", ".turbohire.co")):
+                      ".darwinbox.in", ".mynexthire.com", ".turbohire.co", ".avature.net")):
         return host == seed
     labels = 3 if seed.endswith((".co.in", ".bank.in", ".co.uk", ".com.au")) else 2
     seed = ".".join(seed.split(".")[-labels:])
@@ -90,7 +90,7 @@ class Http:
         self.allowed(url)
         body = json.dumps(payload).encode() if payload is not None else None
         for attempt in range(self.retries + 1):
-            eightfold_source = self.company.kind == "eightfold"
+            eightfold_source = self.company.kind in ("eightfold", "eightfold_apply")
             workday_source = self.company.kind == "workday"
             with Http.eightfold_lock if eightfold_source else Http.workday_lock if workday_source else self.lock:
                 last = Http.eightfold_last_request if eightfold_source else Http.workday_last_request if workday_source else self.last_request
@@ -346,6 +346,18 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind == "avature":
+        from .avature import verify as verify_avature
+        return verify_avature(job, http, cached_page)
+    if job.source_kind == "eightfold_apply":
+        from .eightfold_apply import verify as verify_eightfold_apply
+        return verify_eightfold_apply(job, http, cached_page)
+    if job.source_kind in ("capgemini", "publicis_sapient", "thoughtworks"):
+        from .services_inventories import verify_services
+        return verify_services(job, http, cached_page)
+    if job.source_kind == "successfactors":
+        from .successfactors import verify as verify_successfactors
+        return verify_successfactors(job, http, cached_page)
     if job.source_kind in ("goldman", "deshaw"):
         from .official_inventories import verify_inventory
         return verify_inventory(job, http)
@@ -1040,6 +1052,9 @@ def portal(company, http, max_pages):
     if re.search(r"/404(?:[/?]|$)|/not-found(?:[/?]|$)", urlsplit(final).path):
         raise SourceError("Official careers page returned a soft 404", "portal_unavailable")
     initial = Page(raw)
+    if "paginationLabel" in raw and "jobTitle-link" in raw:
+        from .successfactors import inventory
+        return (*inventory(company, http, final, (final, raw)), True, [])
     initial_base = urljoin(final, initial.base or final)
     http.allowed(initial_base)
     links = [urljoin(initial_base, link) for link in initial.links]
@@ -1068,6 +1083,9 @@ def portal(company, http, max_pages):
             if content is None:
                 _, content = http.get(url)
             page = Page(content)
+            if "paginationLabel" in content and "jobTitle-link" in content:
+                from .successfactors import inventory
+                return (*inventory(company, http, url, (url, content)), True, [])
             page_base = urljoin(url, page.base or url)
             http.allowed(page_base)
             for script in page.scripts:
@@ -1080,7 +1098,8 @@ def portal(company, http, max_pages):
                 target = urljoin(page_base, link)
                 parts = urlsplit(target)
                 if (parts.hostname == seed_host and parts.scheme == "https"
-                        and re.search(r"/(?:jobs?|positions?|careers|details|job-detail)[/?-]", parts.path + "/")
+                        and re.search(r"/(?:jobs?|positions?|careers|details|job-detail|search)[/?-]"
+                                      r"|/go/[^/]*[Ii]ndia[^/]*/\d+/", parts.path + "/")
                         and target not in visited and not any(target == item[0] for item in queue)):
                     queue.append((target, None))
         except (SourceError, KeyError, TypeError, ValueError, AttributeError) as exc:
@@ -1409,6 +1428,12 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         coverage.scope = "india_country_filter"
     elif company.kind in ("google", "oracle"):
         coverage.scope = "india_location_query" if company.kind == "google" else "india_location_facet"
+    elif company.kind == "eightfold_apply":
+        coverage.scope = "india_location_query"
+    elif company.kind in ("capgemini", "publicis_sapient", "successfactors"):
+        coverage.scope = "india_country_filter"
+    elif company.kind == "thoughtworks":
+        coverage.scope = "published_array_without_total"
     elif company.kind == "quadeye":
         coverage.scope = "published_proxy_without_total"
     elif company.kind == "juspay":
@@ -1428,6 +1453,14 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "eightfold":
             jobs, source = microsoft_queries(company, http) if company.name == "Microsoft" else eightfold(company, http)
+            complete, errors = True, []
+        elif company.kind == "eightfold_apply":
+            from .eightfold_apply import collect_inventory
+            jobs, source = collect_inventory(company, http)
+            complete, errors = True, []
+        elif company.kind in ("capgemini", "publicis_sapient", "thoughtworks"):
+            from .services_inventories import READERS
+            jobs, source = READERS[company.kind](company, http)
             complete, errors = True, []
         elif company.kind == "lever":
             jobs, source = lever(company, http, company.board)
@@ -1452,6 +1485,14 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "oracle":
             jobs, source = oracle(company, http)
+            complete, errors = True, []
+        elif company.kind == "successfactors":
+            from .successfactors import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
+        elif company.kind == "avature":
+            from .avature import inventory
+            jobs, source = inventory(company, http)
             complete, errors = True, []
         elif company.kind in ("goldman", "jibe", "kula", "deshaw", "quadeye", "optiver", "juspay",
                               "ibm_keyword", "ibm"):
