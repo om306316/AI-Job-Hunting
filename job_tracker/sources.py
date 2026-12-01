@@ -1354,7 +1354,11 @@ def oracle(company, http):
     if not company.board or len(company.trusted_hosts) != 1:
         raise SourceError("Oracle verified tenant/site configuration unavailable")
     api = "https://" + company.trusted_hosts[0]
-    final = company.career_url
+    parts = urlsplit(company.career_url)
+    site = re.fullmatch(r"(.*/sites/[^/]+)(?:/jobs)?", parts.path.rstrip("/"))
+    if not site:
+        raise SourceError("Oracle verified candidate-site path unavailable")
+    final = urlunsplit(parts._replace(path=site[1], query="", fragment=""))
     http.allowed(api)
     endpoint = api + "/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
     def search(offset, facet=None):
@@ -1392,8 +1396,11 @@ def oracle(company, http):
             raise SourceError("Oracle pagination schema changed or ended early")
         for row in rows:
             identifier = row["Id"]
-            if not isinstance(identifier, str) or not identifier.isdigit() or identifier in seen:
-                raise SourceError("Oracle invalid/repeated requisition ID")
+            if (not isinstance(identifier, str)
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", identifier)):
+                raise SourceError("Oracle invalid requisition ID")
+            if identifier in seen:
+                raise SourceError("Oracle repeated requisition ID")
             seen.add(identifier)
             http.seen_count = len(seen)
             if not potential_role(row["Title"]) or OTHER_LEVEL.search(row["Title"]):

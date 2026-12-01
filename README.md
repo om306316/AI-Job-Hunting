@@ -284,7 +284,11 @@ or posted dates. Oracle uses the employer-published `eeho.fa.us2.oraclecloud.com
 HCM tenant and `CX_45001` site, a discovered India location facet, checked
 offsets/totals and exact matching public detail records. Its legacy `/jobs/`
 redirect can show planned maintenance independently of the public API; API
-failures remain explicit. Missing full-time metadata on otherwise eligible
+failures remain explicit. Oracle-family readers preserve native alphanumeric
+requisition IDs as well as numeric IDs, reject finder/path injection, and form
+job links from the candidate-site root rather than appending to a filtered
+`/jobs?...` search URL. A JavaScript shell returning HTTP 200 is not sufficient
+application-acceptance evidence. Missing full-time metadata on otherwise eligible
 Google/Oracle roles keeps coverage incomplete, even after full enumeration.
 
 Remaining portals use read-only official HTML/JSON-LD discovery and published

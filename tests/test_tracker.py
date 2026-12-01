@@ -741,6 +741,43 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, "contract mismatch"):
             oracle(company, FakeHttp(company, [initial, broken]))
 
+    def test_oracle_native_alphanumeric_ids_and_filtered_seed_job_links(self):
+        for name, identifier in (("Dell Technologies", "D11795"),
+                                 ("Hexaware", "HC_264311"),
+                                 ("Zensar Technologies", "BPL_004")):
+            with self.subTest(company=name):
+                company = next(c for c in COMPANIES if c.name == name)
+                initial = {"items": [{"locationsFacet": [
+                    {"Name": "India", "Id": 7, "TotalCount": 1}]}]}
+                listed = {"items": [{"TotalJobsCount": 1, "SiteNumber": company.board,
+                    "SelectedLocationsFacet": "7", "Offset": 0, "SortBy": "POSTING_DATES_DESC",
+                    "requisitionList": [{"Id": identifier, "Title": "Software Engineer II"}]}]}
+                detail = {"items": [{"Id": identifier, "Title": "Software Engineer II",
+                    "PrimaryLocation": "India", "PrimaryLocationCountry": "IN",
+                    "ExternalDescriptionStr": job().description, "JobSchedule": "Full time"}]}
+                http = FakeHttp(company, [initial, listed, detail])
+                jobs, _ = oracle(company, http)
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0].job_id, identifier)
+                site = company.career_url.split("?")[0].removesuffix("/jobs")
+                self.assertEqual(jobs[0].url, site + "/job/" + identifier)
+                self.assertIn(identifier, http.calls[-1][0])
+
+    def test_oracle_invalid_ids_cannot_be_interpolated_into_detail_finders_or_urls(self):
+        company = next(c for c in COMPANIES if c.name == "Oracle")
+        initial = {"items": [{"locationsFacet": [
+            {"Name": "India", "Id": 7, "TotalCount": 1}]}]}
+        for identifier in (None, 123, "", "../123", "123/456", "123?siteNumber=other",
+                           '123",siteNumber=other', "123%2F456"):
+            with self.subTest(identifier=identifier):
+                listed = {"items": [{"TotalJobsCount": 1, "SiteNumber": company.board,
+                    "SelectedLocationsFacet": "7", "Offset": 0, "SortBy": "POSTING_DATES_DESC",
+                    "requisitionList": [{"Id": identifier, "Title": "Software Engineer II"}]}]}
+                http = FakeHttp(company, [initial, listed])
+                with self.assertRaisesRegex(SourceError, "invalid requisition ID"):
+                    oracle(company, http)
+                self.assertEqual(len(http.calls), 2)
+
     def test_sharechat_terminal_count_published_capacity_and_no_created_posting_date(self):
         company = next(c for c in COMPANIES if c.name == "ShareChat")
         row = {"requisitionId": 123, "requisitionTitle": "Software Engineer II",
