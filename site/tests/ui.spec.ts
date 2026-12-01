@@ -96,7 +96,7 @@ test("Remove listing is visible on desktop and mobile and persists without delet
   const apply = old.getByRole("link",{name:"Apply on official site ↗",exact:true});
   const screenshots = path.resolve("..",".tracker","screenshots");
   mkdirSync(screenshots,{recursive:true});
-  for (const [label,width,height] of [["desktop",1440,1100],["mobile",390,844]] as const) {
+  for (const [label,width,height] of [["tablet",820,900],["narrow",320,700],["laptop",1024,768],["desktop",1440,1100],["mobile",390,844]] as const) {
     await page.setViewportSize({width,height});
     await remove.scrollIntoViewIfNeeded();
     await expect(remove).toBeVisible();
@@ -112,22 +112,39 @@ test("Remove listing is visible on desktop and mobile and persists without delet
     const applyBounds = await apply.boundingBox();
     if (!applyBounds) throw new Error("Official apply control has no layout bounds");
     expect(applyBounds.height).toBeGreaterThanOrEqual(48);
-    expect(applyBounds.height).toBeGreaterThanOrEqual(bounds.height);
-    expect(applyBounds.width).toBeGreaterThanOrEqual(bounds.width);
+    expect(Math.abs(applyBounds.height - bounds.height)).toBeLessThan(1);
+    expect(Math.abs(applyBounds.width - bounds.width)).toBeLessThan(1);
+    expect(Math.abs(applyBounds.y - bounds.y)).toBeLessThan(1);
+    expect(applyBounds.x + applyBounds.width).toBeLessThan(bounds.x);
     expect(applyBounds.x).toBeGreaterThanOrEqual(0);
     expect(applyBounds.x + applyBounds.width).toBeLessThanOrEqual(width);
     const controls = old.getByRole("group",{name:"Application status for old-id",exact:true});
     await expect(controls.getByRole("button")).toHaveCount(4);
     await expect(controls.getByRole("combobox")).toHaveCount(0);
     await expect(statusButton(page,"old-id","not-applied")).toHaveAttribute("aria-pressed","true");
+    const statusRows = new Set<number>();
     for (const button of await controls.getByRole("button").all()) {
       const box = await button.boundingBox();
       if (!box) throw new Error("Tracking button has no layout bounds");
       expect(box.height).toBeGreaterThanOrEqual(44);
+      expect(box.width).toBeGreaterThanOrEqual(44);
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width);
+      statusRows.add(Math.round(box.y));
+    }
+    expect(statusRows.size).toBe(label === "narrow" ? 2 : 1);
+    if (width >= 1024) {
+      const [row,dates,actions,heading] = await Promise.all([
+        old.boundingBox(),old.locator(".date-cell").boundingBox(),old.locator(".status-cell").boundingBox(),
+        page.getByRole("table",{name:"Strong fits"}).getByRole("columnheader",{name:"APPLY / TRACK"}).boundingBox(),
+      ]);
+      if (!row || !dates || !actions || !heading) throw new Error("Missing desktop row or header geometry");
+      expect(actions.width).toBeGreaterThan(2 * dates.width);
+      expect(Math.abs(actions.x - heading.x)).toBeLessThan(1);
+      expect(row.height).toBeLessThan(200);
     }
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    if (label !== "desktop" && label !== "mobile") continue;
     await old.screenshot({path:path.join(screenshots,`remove-listing-${label}.png`),animations:"disabled"});
     for (const theme of ["dark","light"]) {
       if (await page.locator("html").getAttribute("data-theme") !== theme) {

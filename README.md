@@ -848,8 +848,7 @@ The application-status buttons offer **Not applied**, **Applied** (direct),
 link. The status colours are slate (Not applied), green (Applied), violet (Referral
 applied), and teal (Both); Remove listing is amber and the external Apply action
 stays blue. The selected status is filled; selecting it again makes no write.
-Both shares one
-persistent record across the Applied and Referral applied tabs; legacy records
+Both shares one persistent record across the Applied and Referral applied tabs; legacy records
 default to direct applications. Changing the method preserves application
 timestamps and rejection outcomes. Resetting clears those fields, and Undo
 recreates their server timestamps. Tracking never applies externally or contacts
@@ -881,8 +880,10 @@ never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
 Both application tabs retain search and newest-first application-time ordering.
 
-The owner-only **Remove listing** button appears above the tracking buttons on
-each Jobs row, with a full-width, touch-sized control on desktop and mobile. It
+On desktop, posted and discovered dates use a compact column so Apply / Track
+has room for the actions. **Apply on official site** and the owner-only
+**Remove listing** sit side by side above the tracking buttons. Statuses share
+one row when space allows and wrap into two rows on narrow cards. Remove listing
 immediately removes that exact opening from the workspace's Jobs list. The separate `openingDismissals` record
 persists across reloads and normal tracker refreshes; a different job ID is not
 hidden. The toast offers Undo. This is a workspace dismissal, not a claim that
