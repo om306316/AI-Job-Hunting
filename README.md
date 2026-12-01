@@ -141,6 +141,17 @@ eligibility checks. Bloomberg's corporate-page outbound link and its locale
 redirect were verified in the browser; this is not merely reverse ATS branding.
 Missing employment metadata remains unavailable rather than inferred.
 
+LTTS uses its employer-linked SenseHQ India-department inventory, published
+zero-based pages and explicit total. Actual posting locations, active identity
+and enabled application UI are checked individually; the department name does
+not establish India location, and the portal's unset 0/0 experience range does
+not imply entry-level eligibility. CGI uses the native Njoyn public search form
+for pagination and inspects exact requisition/branch application forms without
+submitting them. Its India search can leak foreign or unknown-country hits;
+these are excluded and coverage remains explicitly incomplete. Native CGI role
+sections, not malformed generic client JSON-LD, establish requirements. Neither
+reader invents posting dates or treats Permanent as full-time.
+
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
 265/75 scaling is about 45 minutes before added large-inventory and network

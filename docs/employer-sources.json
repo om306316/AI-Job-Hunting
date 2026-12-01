@@ -4291,14 +4291,16 @@
     {
       "company": "LTTS",
       "career_url": "https://ltts.sensehq.com/careers/jobs?page=0&department=LTTS+India&maxExp=100",
-      "reader": "portal",
+      "reader": "sensehq",
       "board": null,
       "additional_urls": [],
-      "discovery_reference": "https://www.ltts.com/careers",
+      "discovery_reference": "https://www.ltts.com/careers/india",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
         "LTTS India department",
-        "Distinct from LTM / LTIMindtree."
+        "Distinct from LTM / LTIMindtree.",
+        "Enumerates the published SenseHQ count and zero-based pages; verifies exact active posting IDs, actual locations and enabled application UI.",
+        "An unset native 0/0 experience range is not a zero-year requirement; native creation time is not a verified posting date."
       ]
     },
     {
@@ -4369,13 +4371,16 @@
     {
       "company": "CGI",
       "career_url": "https://cgi.njoyn.com/corp/xweb/xweb.asp?CLID=21001&page=joblisting&CountryID=IN&lang=1",
-      "reader": "portal",
+      "reader": "njoyn",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.cgi.com/india/en/india/careers",
       "discovery_status": "verified_inventory",
       "known_scope_or_blockers": [
-        "CGI India available jobs"
+        "CGI India available jobs",
+        "Enumerates the published Njoyn total through the native public search form; verifies exact requisition, branch and enabled application form without submitting it.",
+        "The India search leaks foreign/unknown-country hits; these remain explicit incomplete coverage and never establish India eligibility.",
+        "Malformed generic client JSON-LD is not a native requisition or posting-date source."
       ]
     },
     {
