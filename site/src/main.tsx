@@ -220,13 +220,13 @@ function App() {
   const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
   const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
   return <div className="shell">
-    <header className="topbar"><a className="brand" href="/"><span className="brand-mark">o<span>r</span></span>opening room<span className="brand-note">A LITTLE CLOSER.</span></a>
+    <header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/job-radar.svg" alt="" width="36" height="36"/>Job Radar<span className="brand-note">A LITTLE CLOSER.</span></a>
       <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme">◐</button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
     </header>
     {!user ? <main className="sign-in">
       <span className="eyebrow"><span className="dot"/> YOUR NEXT CHAPTER</span>
       <h1>Good work deserves<br/><span>a great next move.</span></h1>
-      <p>Your openings. Your shortlist. Your progress.<br/>One quiet space to bring it all together.</p>
+      <p>Your openings. Your shortlist. Your progress.<br/>Job Radar brings it all into focus.</p>
       <button className="primary" disabled={!connection || !authReady} onClick={login}><span>G</span> Continue with Google <span>↗</span></button>
       <small>Private by design. Only approved Google accounts get in.</small>
       {error && <p className="error" role="alert">{error}</p>}

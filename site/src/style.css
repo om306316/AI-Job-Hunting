@@ -62,8 +62,7 @@ a { color: inherit; text-decoration: none; }
 .shell { max-width: 1440px; margin: auto; padding: 0 64px; }
 .topbar { height: 100px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--cp-border); }
 .brand { display: flex; gap: 12px; align-items: center; font-size: 19px; font-weight: 650; letter-spacing: -.6px; }
-.brand-mark { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; position: relative; border: 1px solid var(--cp-border-strong); border-radius: 10px; font-size: 28px; letter-spacing: -7px; padding-right: 7px; font-weight: 400; }
-.brand-mark span { color: var(--cp-accent); }
+.brand-mark { width: 36px; height: 36px; display: block; flex-shrink: 0; }
 .brand-note { margin-left: 16px; padding-left: 20px; border-left: 1px solid var(--cp-border); color: var(--cp-text-muted); font: 9px Consolas, monospace; letter-spacing: 2px; }
 .top-actions { display: flex; gap: 20px; align-items: center; }
 .icon-button, .quiet { background: none; color: var(--cp-text-muted); padding: 8px; border-radius: 10px; }

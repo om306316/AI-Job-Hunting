@@ -15,6 +15,30 @@ async function application(id: string) {
   if (!response.ok) throw new Error(await response.text());
   return (await response.json()).fields;
 }
+test("Job Radar shares its visible mark with the browser favicon in both themes", async ({page}) => {
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  await expect(page).toHaveTitle("Job Radar · Your next move");
+  await expect(page.getByRole("link",{name:/Job Radar/})).toBeVisible();
+  await expect(page.getByText("Job Radar brings it all into focus.")).toBeVisible();
+  const icon = page.locator('link[rel="icon"]');
+  await expect(icon).toHaveAttribute("type","image/svg+xml");
+  await expect(icon).toHaveAttribute("href","/job-radar.svg");
+  const mark = page.locator(".brand-mark");
+  await expect(mark).toHaveAttribute("src",await icon.getAttribute("href") as string);
+  expect(await mark.evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const asset = await page.request.get("/job-radar.svg");
+  expect(asset.ok()).toBe(true);
+  expect(asset.headers()["content-type"]).toContain("image/svg+xml");
+  expect(await asset.text()).toContain("<title>Job Radar</title>");
+  await page.getByRole("button",{name:"Toggle color theme"}).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  await expect(mark).toBeVisible();
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole("link",{name:/Job Radar/})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
 test("legacy direct, referral and Both share one record and preserve history through method changes", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
   await put("privateConfig","owner",{email:"owner@example.com"});
