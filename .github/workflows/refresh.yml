@@ -34,6 +34,8 @@ jobs:
           python-version: "3.12.12"
       - name: Check durable daily success receipt
         id: freshness
+        env:
+          JOB_TRACKER_CRON: ${{ github.event.schedule }}
         run: python -m job_tracker.cloud schedule-decision --receipt .cloud-state/refresh-success.json
       - if: steps.freshness.outputs.refresh == 'true'
         run: python -m pip install --disable-pip-version-check -r requirements-site.txt

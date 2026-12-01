@@ -162,7 +162,8 @@ def main():
         if summary:
             with Path(summary).open("a", encoding="utf-8") as output:
                 output.write("## Daily refresh decision\n\n" + reason + ".\n\n")
-        print(json.dumps({"refresh": refresh, "reason": reason}))
+        print(json.dumps({"refresh": refresh, "reason": reason, "event": args.event,
+                          "cron": os.getenv("JOB_TRACKER_CRON") or None}))
 
 
 if __name__ == "__main__":
