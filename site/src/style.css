@@ -140,8 +140,8 @@ h2 { font-size: 21px; font-weight: 500; letter-spacing: -.5px; margin: 0; displa
 .location > span, .date-cell > span, .date-cell small { color: var(--cp-text-muted); font-size: 10px; }
 .location p { color: var(--cp-text-soft); margin: 8px 0 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .status-cell { display: flex; flex-direction: column; align-items: start; gap: 12px; padding-top: 4px; min-width: 0; }
-.official-apply { color: var(--cp-link); font-size: 11px; min-height: 32px; display: inline-flex; align-items: center; }
-.official-apply:hover { text-decoration: underline; }
+.official-apply { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: center; padding: 12px; border: 1px solid var(--cp-accent); border-radius: 10px; background: var(--cp-accent); color: var(--cp-accent-fg); font-size: 13px; font-weight: 600; text-align: center; }
+.official-apply:hover { background: var(--cp-accent-hover); border-color: var(--cp-accent-hover); }
 .tracking-note { color: var(--cp-text-muted); font-size: 11px; margin: -16px 0 24px; }
 .tracking-label { display: block; color: var(--cp-text-muted); font-size: 10px; margin-bottom: 6px; }
 .status-select { position: relative; width: 100%; }

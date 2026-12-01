@@ -87,6 +87,7 @@ test("Remove listing is visible on desktop and mobile and persists without delet
   await expect(page.locator(".job-row")).toHaveCount(2);
   const old = page.locator('[data-job-id="old-id"]');
   const remove = old.getByRole("button",{name:"Remove listing",exact:true});
+  const apply = old.getByRole("link",{name:"Apply on official site ↗",exact:true});
   const screenshots = path.resolve("..",".tracker","screenshots");
   mkdirSync(screenshots,{recursive:true});
   for (const [label,width,height] of [["desktop",1440,1100],["mobile",390,844]] as const) {
@@ -99,6 +100,16 @@ test("Remove listing is visible on desktop and mobile and persists without delet
     expect(bounds.height).toBeGreaterThanOrEqual(44);
     expect(bounds.x).toBeGreaterThanOrEqual(0);
     expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    await expect(apply).toBeVisible();
+    await expect(apply).toHaveAttribute("href",fixture.applyUrl);
+    await expect(apply).toHaveAttribute("target","_blank");
+    const applyBounds = await apply.boundingBox();
+    if (!applyBounds) throw new Error("Official apply control has no layout bounds");
+    expect(applyBounds.height).toBeGreaterThanOrEqual(48);
+    expect(applyBounds.height).toBeGreaterThanOrEqual(bounds.height);
+    expect(applyBounds.width).toBeGreaterThanOrEqual(bounds.width);
+    expect(applyBounds.x).toBeGreaterThanOrEqual(0);
+    expect(applyBounds.x + applyBounds.width).toBeLessThanOrEqual(width);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
     await old.screenshot({path:path.join(screenshots,`remove-listing-${label}.png`),animations:"disabled"});
   }
