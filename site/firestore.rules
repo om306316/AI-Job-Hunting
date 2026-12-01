@@ -32,19 +32,20 @@ service cloud.firestore {
       allow read: if reader();
       allow create, update: if owner()
         && exists(/databases/$(database)/documents/trackerJobs/$(job))
-        && request.resource.data.keys().hasOnly(['applied', 'appliedAt', 'rejectionReceived', 'rejectedAt'])
+        && request.resource.data.keys().hasOnly(['applied', 'appliedAt', 'rejectionReceived', 'rejectedAt', 'method'])
         && request.resource.data.keys().hasAll(['applied', 'appliedAt', 'rejectionReceived', 'rejectedAt'])
+        && (!('method' in request.resource.data) || request.resource.data.method in ['direct', 'referral', 'both'])
         && request.resource.data.applied is bool
         && request.resource.data.rejectionReceived is bool
         && (request.resource.data.applied
-          ? (request.resource.data.appliedAt == request.time
-             || (resource != null && resource.data.applied
-                 && request.resource.data.appliedAt == resource.data.appliedAt))
+          ? (resource != null && resource.data.applied
+             ? request.resource.data.appliedAt == resource.data.appliedAt
+             : request.resource.data.appliedAt == request.time)
           : request.resource.data.appliedAt == null)
         && (request.resource.data.rejectionReceived
-          ? (request.resource.data.applied && (request.resource.data.rejectedAt == request.time
-             || (resource != null && resource.data.rejectionReceived
-                 && request.resource.data.rejectedAt == resource.data.rejectedAt)))
+          ? (request.resource.data.applied && (resource != null && resource.data.rejectionReceived
+             ? request.resource.data.rejectedAt == resource.data.rejectedAt
+             : request.resource.data.rejectedAt == request.time))
           : request.resource.data.rejectedAt == null);
       allow delete: if false;
     }

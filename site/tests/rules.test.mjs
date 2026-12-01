@@ -1,4 +1,5 @@
 import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
 import { collection, doc, getDoc, getDocs, setDoc, serverTimestamp } from "firebase/firestore";
@@ -51,6 +52,32 @@ test("tracker/config writes are admin-only and refresh requests have a strict sh
   await assertFails(setDoc(doc(db,"trackerMeta","status"),{complete:44}));
   await assertSucceeds(setDoc(doc(db,"refreshRequests","current"),{requestedAt:serverTimestamp()}));
   await assertFails(setDoc(doc(db,"refreshRequests","current"),{requestedAt:serverTimestamp(),command:"anything"}));
+});
+test("legacy direct records support all methods without changing history and reject invalid methods", async () => {
+  const db = owner(), ref = doc(db,"applications","legacy");
+  await env.withSecurityRulesDisabled(async context => {
+    await setDoc(doc(context.firestore(),"trackerJobs","legacy"), {title:"Synthetic method fixture"});
+    await setDoc(doc(context.firestore(),"applications","legacy"), {
+      applied:true,appliedAt:new Date("2025-01-01T00:00:00Z"),
+      rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
+    });
+  });
+  const original = (await getDoc(ref)).data();
+  for (const method of ["both","referral","direct"]) {
+    await assertSucceeds(setDoc(ref,{...original,method}));
+    const saved = (await getDoc(ref)).data();
+    assert.equal(saved.appliedAt.toMillis(),original.appliedAt.toMillis());
+    assert.equal(saved.rejectedAt.toMillis(),original.rejectedAt.toMillis());
+    assert.equal(saved.rejectionReceived,true);
+  }
+  for (const method of ["",null,42,[],{},true,"unknown"]) {
+    await assertFails(setDoc(ref,{...original,method}));
+  }
+  await assertFails(setDoc(ref,{...original,method:"both",appliedAt:serverTimestamp()}));
+  await assertFails(setDoc(ref,{...original,method:"referral",rejectedAt:serverTimestamp()}));
+  await assertFails(setDoc(doc(owner("viewer@example.com"),"applications","legacy"),{...original,method:"both"}));
+  await assertSucceeds(setDoc(ref,{applied:false,appliedAt:null,rejectionReceived:false,rejectedAt:null}));
+  await assertSucceeds(setDoc(ref,{applied:true,method:"referral",appliedAt:serverTimestamp(),rejectionReceived:false,rejectedAt:null}));
 });
 test("exact verified Google viewer can read workspace but cannot edit, refresh or enroll anyone", async () => {
   const db = owner("viewer@example.com");

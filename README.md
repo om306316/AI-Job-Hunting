@@ -536,16 +536,21 @@ site; missing roles on incomplete/failed sources are preserved. An absent role
 is closed only by complete inventory enumeration; applied rows remain accessible
 with their closed badge. Refresh is additive/idempotent and never deletes history.
 
-The application dropdown writes a server-side timestamp and moves the row to
-Applied. The rejection toggle is reversible, with its own server timestamp and
+The application dropdown offers **Applied** (direct), **Referral applied**, and
+**Both**, separately from the official external Apply link. Both shares one
+persistent record across the Applied and Referral applied tabs; legacy records
+default to direct applications. Changing the method preserves application
+timestamps and rejection outcomes. Resetting clears those fields, and Undo
+recreates their server timestamps. Tracking never applies externally or contacts
+referrers. The rejection toggle is reversible, with its own server timestamp and
 distinct styling. All dates/times are displayed in Asia/Kolkata. A toast offers
 Undo after application-status changes. Motion is limited to opacity/transforms,
 initial row animation is capped, and reduced-motion preferences disable it.
 Search, status selects and tabs support the keyboard; `/` focuses search.
 Additional read-only Google viewers can be explicitly listed by an administrator
 in `privateConfig/viewers`, using an `emails` array of exact addresses. Both
-owner and viewers must have verified Google identities. Viewers can read Jobs
-and Applied, search and filter, but cannot change application/rejection status,
+owner and viewers must have verified Google identities. Viewers can read Jobs,
+Applied and Referral applied, search and filter, but cannot change application/rejection status,
 request refreshes, change membership, or gain Firebase/GitHub administration.
 The client reads only the owner record to determine its editing role; membership
 lists remain unreadable to clients. Rules enforce every write independently of
@@ -561,7 +566,7 @@ inclusive Asia/Kolkata calendar days and exclude future/unknown dates. Jobs with
 unknown posting dates remain visible with no time filter; discovery dates are
 never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
-Applied retains its existing search and application-time ordering.
+Both application tabs retain search and newest-first application-time ordering.
 
 ### Configure and deploy a dedicated free project
 

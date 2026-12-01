@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup, signOut, type User } from "firebase/auth";
-import { collection, doc, onSnapshot, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
+import { collection, doc, onSnapshot, runTransaction, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
 import { emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
@@ -13,7 +13,10 @@ type Job = {
   description: string; fit: "strong" | "aligned"; fitReasons: string[];
   fitScore: number; skills: string[]; foundOn: string; firstDiscovered?: string; baseline: boolean; closed: boolean;
 };
-type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null };
+type Method = "direct" | "referral" | "both";
+type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null; method?: Method };
+const methodOf = (application?: Application): Method => application?.method || "direct";
+const methodLabel = (method: Method) => method === "both" ? "Both" : method === "referral" ? "Referral applied" : "Applied";
 type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string; refreshMode?: string; manualRefreshUrl?: string };
 const emptyApplication = (): Application => ({ applied: false, appliedAt: null, rejectionReceived: false, rejectedAt: null });
 const today = () => indiaDay();
@@ -49,7 +52,7 @@ function App() {
   const [applications, setApplications] = useState<Record<string, Application>>({});
   const [meta, setMeta] = useState<Meta>({});
   const [requested, setRequested] = useState<Timestamp | null>(null);
-  const [tab, setTab] = useState<"jobs" | "applied">("jobs");
+  const [tab, setTab] = useState<"jobs" | "applied" | "referral">("jobs");
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState(emptyFilters);
   const [error, setError] = useState("");
@@ -85,7 +88,7 @@ function App() {
     return () => { disposed = true; stop?.(); };
   }, []);
   useEffect(() => {
-    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setLoading(true); setWorkspaceError("");
+    setJobs([]); setApplications({}); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setToast(undefined); setLoading(true); setWorkspaceError("");
     if (!user || !connection) return;
     const confirmed = new Set<string>();
     let readFailed = false, disposed = false;
@@ -128,22 +131,38 @@ function App() {
       } else await signInWithPopup(connection.auth, new GoogleAuthProvider());
     } catch (e) { setError((e as Error).message); }
   }
-  async function update(job: Job, applied: boolean) {
+  async function update(job: Job, method: Method | null) {
     if (!canEdit) { setError("Only the workspace owner can edit application status."); return; }
     if (!connection || pending.has(job.id)) return;
-    const previous = applications[job.id] || emptyApplication();
+    const ref = doc(connection.db, "applications", job.id);
+    let previous = emptyApplication();
     setPending(s => new Set(s).add(job.id));
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) setLeaving(s => new Set(s).add(job.id));
     try {
       await new Promise(resolve => setTimeout(resolve, matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 160));
-      await setDoc(doc(connection.db, "applications", job.id), {
-        applied, appliedAt: applied ? serverTimestamp() : null, rejectionReceived: false, rejectedAt: null,
+      await runTransaction(connection.db, async transaction => {
+        previous = (await transaction.get(ref)).data() as Application || emptyApplication();
+        transaction.set(ref, method === null ? emptyApplication() : previous.applied
+          ? { ...previous, method }
+          : { applied: true, method, appliedAt: serverTimestamp(), rejectionReceived: false, rejectedAt: null });
       });
-      setToast({ text: applied ? "Moved to Applied. Nice next move." : "Moved back to your openings.", undo: async () => {
-        // Server timestamps cannot be forged when restoring a newly applied row.
-        await setDoc(doc(connection.db, "applications", job.id), previous.applied
-          ? { ...previous, appliedAt: serverTimestamp(), rejectedAt: previous.rejectionReceived ? serverTimestamp() : null }
-          : emptyApplication());
+      setToast({ text: method ? `Marked ${methodLabel(method)} in this tracker only.` : "Moved back to your openings. Application status and rejection cleared.", undo: async () => {
+        await runTransaction(connection.db, async transaction => {
+          const current = (await transaction.get(ref)).data() as Application | undefined;
+          if (!current || current.applied !== (method !== null) || (method && methodOf(current) !== method)
+              || (method && !previous.applied && current.rejectionReceived)) {
+            throw new Error("This application has changed. Choose its method again instead.");
+          }
+          if (method && previous.applied) {
+            // Undo only the method, not any outcome recorded since that change.
+            transaction.set(ref, { ...current, method: methodOf(previous) });
+          } else {
+            // Reapplying after a reset requires new server timestamps.
+            transaction.set(ref, previous.applied
+              ? { ...previous, appliedAt: serverTimestamp(), rejectedAt: previous.rejectionReceived ? serverTimestamp() : null }
+              : emptyApplication());
+          }
+        });
         setToast({ text: "Change undone." });
       } });
     } catch (e) { setError("Could not save application status: " + (e as Error).message); }
@@ -156,11 +175,15 @@ function App() {
     if (!canEdit) { setError("Only the workspace owner can edit application status."); return; }
     if (!connection || pending.has(job.id)) return;
     setPending(s => new Set(s).add(job.id));
-    const previous = applications[job.id];
     try {
-      await setDoc(doc(connection.db, "applications", job.id), {
-        ...previous, rejectionReceived: !previous.rejectionReceived,
-        rejectedAt: previous.rejectionReceived ? null : serverTimestamp(),
+      const ref = doc(connection.db, "applications", job.id);
+      await runTransaction(connection.db, async transaction => {
+        const previous = (await transaction.get(ref)).data() as Application | undefined;
+        if (!previous?.applied) throw new Error("Mark this application before recording an outcome.");
+        transaction.set(ref, {
+          ...previous, rejectionReceived: !previous.rejectionReceived,
+          rejectedAt: previous.rejectionReceived ? null : serverTimestamp(),
+        });
       });
     } catch (e) { setError("Could not save rejection status: " + (e as Error).message); }
     finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
@@ -177,6 +200,8 @@ function App() {
   }
   const open = jobs.filter(j => !j.closed && !applications[j.id]?.applied);
   const applied = jobs.filter(j => applications[j.id]?.applied);
+  const directApplied = applied.filter(j => methodOf(applications[j.id]) !== "referral");
+  const referralApplied = applied.filter(j => methodOf(applications[j.id]) !== "direct");
   const isNew = (j: Job) => j.foundOn === day && !j.baseline;
   const matches = (j: Job) => `${j.title} ${j.company} ${j.location} ${j.skills.join(" ")}`.toLowerCase().includes(search.toLowerCase());
   const filteredOpen = open.filter(j => matches(j) && matchesJobFilters(j, filters, day));
@@ -185,8 +210,8 @@ function App() {
   const hasFilters = !!(filters.company || filters.location || filters.postedDays);
   const filtered = !!search || (tab === "jobs" && hasFilters);
   const sort = newestFirst;
-  const sections: [string, Job[], string][] = tab === "applied"
-    ? [["Applied", applied.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Your next chapters are in motion."]]
+  const sections: [string, Job[], string][] = tab !== "jobs"
+    ? [[tab === "applied" ? "Applied" : "Referral applied", (tab === "applied" ? directApplied : referralApplied).filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Both appears in each tab, with one shared application record."]]
     : [
       ["New openings for today", filteredOpen.filter(isNew).sort(sort), "Freshly discovered, never repeated below."],
       ["Strong fits", filteredOpen.filter(j => !isNew(j) && j.fit === "strong").sort(sort), "A small shortlist. Strong overlap with your core stack."],
@@ -226,9 +251,11 @@ function App() {
         <div><span>APPLICATIONS SENT</span><strong key={applied.length} className="bump"><Counter value={applied.length}/><i>↗</i></strong><small>Every application is a step forward.</small></div>
       </section>
       <div className="workspace-bar"><nav className="tabs" aria-label="Job views">
-        <button className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
-        <button className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{applied.length}</span></button>
+        <button aria-pressed={tab === "jobs"} className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
+        <button aria-pressed={tab === "applied"} className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{directApplied.length}</span></button>
+        <button aria-pressed={tab === "referral"} className={tab === "referral" ? "active" : ""} onClick={() => setTab("referral")}>Referral applied <span>{referralApplied.length}</span></button>
       </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
+      <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here.</p>
       {tab === "jobs" && <>
         <div className="job-filters" role="group" aria-label="Filter jobs">
           <label><span>Company</span><select value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
@@ -247,18 +274,21 @@ function App() {
       </>}
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
-          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{filtered ? "No matches in this section." : tab === "applied" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
-          <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab === "applied" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab === "applied" ? "APPLICATION" : "POSTED / DISCOVERED"}</span><span role="columnheader">STATUS</span></div>
+          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{filtered ? "No matches in this section." : tab !== "jobs" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
+          <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab !== "jobs" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab !== "jobs" ? "APPLICATION" : "POSTED / DISCOVERED"}</span><span role="columnheader">APPLY / TRACK</span></div>
             {rows.map((job, index) => {
               const application = applications[job.id];
               const date = openingDate(job);
-              return <article role="row" data-job-id={job.jobId} key={job.id} className={`job-row ${tab === "applied" ? "applied-grid" : ""} ${application?.rejectionReceived ? "rejected" : ""} ${leaving.has(job.id) ? "leaving" : ""}`} style={{ "--row-delay": `${index * 28}ms`, animation: index < 8 ? undefined : "none" } as React.CSSProperties}>
+              return <article role="row" data-job-id={job.jobId} key={job.id} className={`job-row ${tab !== "jobs" ? "applied-grid" : ""} ${application?.rejectionReceived ? "rejected" : ""} ${leaving.has(job.id) ? "leaving" : ""}`} style={{ "--row-delay": `${index * 28}ms`, animation: index < 8 ? undefined : "none" } as React.CSSProperties}>
                 <div className="opportunity" role="cell"><div className="company-line"><span className="company-logo">{job.company.slice(0,1)}</span><span>{job.company}</span><span tabIndex={0} className={"fit " + job.fit} aria-label={job.fit + ": " + job.fitReasons.join("; ")} title={job.fitReasons.join("\n")}>{job.fit === "strong" ? "✦ Strong fit" : "Aligned"}</span>{job.closed && <span className="closed">Closed</span>}</div>
                   <a className="job-title" href={/^https:\/\//.test(job.applyUrl) ? job.applyUrl : undefined} target="_blank" rel="noopener noreferrer">{job.title}<span>↗</span></a>
                   <p className="job-description">{job.description}</p><div className="chips">{job.skills.slice(0,3).map(skill => <span key={skill}>{skill}</span>)}<span className="job-id">#{job.jobId}</span></div></div>
                 <div className="location" role="cell"><strong>{job.location}</strong><span>{job.arrangement}</span><p title={job.experience}>{job.experience}</p></div>
-                <div className="date-cell" role="cell">{tab === "applied" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong>{canEdit ? <button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button> : application?.rejectionReceived && <span>Rejection received</span>}{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><span className="mini-label">{date.label.toUpperCase()}</span><strong>{date.timestamp === undefined ? "Unavailable" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(date.timestamp)}</strong><span>{date.label === "Discovered" ? "Official posting date unavailable" : job.baseline ? "Your existing list" : "Discovered " + job.foundOn}</span></>}</div>
-                <div className="status-cell" role="cell">{canEdit ? <label className="status-select"><select aria-label={`Application status for ${job.jobId}`} value={application?.applied ? "applied" : "not-applied"} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "applied")}><option value="not-applied">Not applied</option><option value="applied">Applied</option></select><span>⌄</span></label> : <span className="viewer-status">{application?.applied ? "Applied" : "Not applied"}</span>}</div>
+                <div className="date-cell" role="cell">{tab !== "jobs" ? <><span className="mini-label">APPLIED</span><strong>{formatTime(application?.appliedAt)}</strong>{canEdit ? <button className={"rejection-button " + (application?.rejectionReceived ? "is-rejected" : "")} disabled={pending.has(job.id)} onClick={() => rejection(job)}>{application?.rejectionReceived ? "Rejection received · Undo" : "Mark rejection received"}</button> : application?.rejectionReceived && <span>Rejection received</span>}{application?.rejectionReceived && <small>{formatTime(application.rejectedAt)}</small>}</> : <><span className="mini-label">{date.label.toUpperCase()}</span><strong>{date.timestamp === undefined ? "Unavailable" : new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium" }).format(date.timestamp)}</strong><span>{date.label === "Discovered" ? "Official posting date unavailable" : job.baseline ? "Your existing list" : "Discovered " + job.foundOn}</span></>}</div>
+                <div className="status-cell" role="cell">
+                  {/^https:\/\//.test(job.applyUrl) && <a className="official-apply" href={job.applyUrl} target="_blank" rel="noopener noreferrer">Apply on official site ↗</a>}
+                  {canEdit ? <label className="status-select"><span className="tracking-label">Mark in tracker</span><select aria-label={`Application status for ${job.jobId}`} value={!application?.applied ? "not-applied" : methodOf(application) === "direct" ? "applied" : methodOf(application)} disabled={pending.has(job.id)} onChange={e => update(job, e.target.value === "not-applied" ? null : e.target.value === "applied" ? "direct" : e.target.value as Method)}><option value="not-applied">{application?.applied ? "Reset to not applied" : "Not applied"}</option><option value="applied">Applied</option><option value="referral">Referral applied</option><option value="both">Both</option></select></label> : <span className="viewer-status">{application?.applied ? methodLabel(methodOf(application)) : "Not applied"}</span>}
+                </div>
               </article>;
             })}
           </div>}

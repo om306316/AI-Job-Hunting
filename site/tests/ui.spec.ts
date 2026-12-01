@@ -3,13 +3,112 @@ import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
-const encode = (v: any): any => v === null ? {nullValue:null} : typeof v === "boolean" ? {booleanValue:v} :
+const encode = (v: any): any => v === null ? {nullValue:null} : v instanceof Date ? {timestampValue:v.toISOString()} : typeof v === "boolean" ? {booleanValue:v} :
   typeof v === "number" ? {integerValue:String(v)} : Array.isArray(v) ? {arrayValue:{values:v.map(encode)}} : {stringValue:String(v)};
 async function put(collection: string, id: string, data: Record<string,unknown>) {
   const r = await fetch(`${base}/${collection}/${id}`, {method:"PATCH", headers:{"Content-Type":"application/json",Authorization:"Bearer owner"},
     body:JSON.stringify({fields:Object.fromEntries(Object.entries(data).map(([k,v])=>[k,encode(v)]))})});
   if (!r.ok) throw new Error(await r.text());
 }
+async function application(id: string) {
+  const response = await fetch(`${base}/applications/${id}`,{headers:{Authorization:"Bearer owner"}});
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()).fields;
+}
+test("legacy direct, referral and Both share one record and preserve history through method changes", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  for (const id of ["legacy","direct","referral","both"]) await put("trackerJobs",id,{
+    jobId:id,company:"Synthetic fixture",title:`Synthetic ${id} engineer`,location:"India",
+    applyUrl:"https://example.com/fixture",experience:"3 years",arrangement:"Unavailable",
+    posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"strong",fitReasons:[],fitScore:50,
+    skills:["C#"],closed:false,description:"Synthetic method fixture, not a real opening.",
+  });
+  await put("applications","legacy",{
+    applied:true,appliedAt:new Date("2025-01-01T00:00:00Z"),
+    rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
+  });
+  const original = await application("legacy");
+  await put("trackerMeta","status",{lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(3);
+  for (const [id,method] of [["direct","applied"],["referral","referral"],["both","both"]]) {
+    const row = page.locator(`[data-job-id="${id}"]`);
+    await expect(row.getByRole("link",{name:"Apply on official site ↗"})).toHaveAttribute("href","https://example.com/fixture");
+    await expect(row.getByRole("link",{name:"Apply on official site ↗"})).toHaveAttribute("target","_blank");
+    await page.getByLabel(`Application status for ${id}`).selectOption(method);
+    await expect(row).toHaveCount(0);
+    const saved = await application(id);
+    expect(saved.method.stringValue).toBe(method === "applied" ? "direct" : method);
+    expect(saved.appliedAt.timestampValue).toBeTruthy();
+  }
+  await expect(page.locator(".stats strong").last()).toHaveText(/^4/);
+  const directTab = page.getByRole("button",{name:/^Applied \d/});
+  const referralTab = page.getByRole("button",{name:/^Referral applied \d/});
+  await directTab.click();
+  await expect(page.locator(".job-row")).toHaveCount(3);
+  await expect(page.locator('[data-job-id="both"]')).toHaveCount(1);
+  await expect(page.locator('[data-job-id="legacy"]')).toHaveClass(/rejected/);
+  await expect(page.getByLabel("Application status for legacy")).toHaveValue("applied");
+  await page.getByLabel("Application status for legacy").focus();
+  await expect(page.getByLabel("Application status for legacy")).toBeFocused();
+  await page.getByLabel("Application status for legacy").selectOption("both");
+  await expect(referralTab).toHaveText("Referral applied 3");
+  expect(await application("legacy")).toEqual({...original,method:{stringValue:"both"}});
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(page.getByLabel("Application status for legacy")).toHaveValue("applied");
+  expect(await application("legacy")).toEqual({...original,method:{stringValue:"direct"}});
+  await page.getByLabel("Application status for legacy").selectOption("both");
+  await referralTab.click();
+  await expect(page.locator(".job-row")).toHaveCount(3);
+  await expect(page.locator('[data-job-id="both"]')).toHaveCount(1);
+  await expect(page.locator('[data-job-id="direct"]')).toHaveCount(0);
+  await expect(page.locator('[data-job-id="legacy"]')).toHaveClass(/rejected/);
+  await page.getByLabel("Application status for legacy").selectOption("referral");
+  await expect(directTab).toHaveText("Applied 2");
+  expect(await application("legacy")).toEqual({...original,method:{stringValue:"referral"}});
+  await page.reload();
+  await referralTab.click();
+  await expect(page.getByLabel("Application status for legacy")).toHaveValue("referral");
+  await page.getByLabel("Application status for legacy").selectOption("both");
+  const legacy = page.locator('[data-job-id="legacy"]');
+  await legacy.getByRole("button",{name:/Rejection received/}).click();
+  await expect(legacy).not.toHaveClass(/rejected/);
+  // Method undo must not restore an outcome changed independently afterward.
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(page.getByLabel("Application status for legacy")).toHaveValue("referral");
+  expect((await application("legacy")).rejectionReceived.booleanValue).toBe(false);
+  expect((await application("legacy")).appliedAt).toEqual(original.appliedAt);
+  await page.getByLabel("Application status for legacy").selectOption("both");
+  await expect(page.getByLabel("Application status for legacy")).toBeEnabled();
+  await expect.poll(async () => (await application("legacy")).method).toEqual({stringValue:"both"});
+  const saved = await application("legacy");
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await expect(referralTab).toBeVisible();
+  const toastBounds = await page.locator(".toast").boundingBox();
+  expect(toastBounds!.x).toBeGreaterThanOrEqual(16);
+  expect(toastBounds!.x + toastBounds!.width).toBeLessThanOrEqual(374);
+  await page.getByRole("button",{name:"Dismiss notification"}).click();
+  const screenshots = path.resolve("..",".tracker","screenshots");
+  mkdirSync(screenshots,{recursive:true});
+  await page.screenshot({path:path.join(screenshots,"referral-methods-mobile.png"),animations:"disabled",fullPage:true});
+  await page.setViewportSize({width:1440,height:1100});
+  await page.screenshot({path:path.join(screenshots,"referral-methods-desktop.png"),animations:"disabled",fullPage:true});
+  await page.getByLabel("Application status for legacy").selectOption("not-applied");
+  await expect(legacy).toHaveCount(0);
+  expect(await application("legacy")).toEqual({
+    applied:{booleanValue:false},appliedAt:{nullValue:null},rejectionReceived:{booleanValue:false},rejectedAt:{nullValue:null},
+  });
+  await page.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(page.getByLabel("Application status for legacy")).toHaveValue("both");
+  expect((await application("legacy")).method).toEqual(saved.method);
+  const all = await (await fetch(`${base}/applications`,{headers:{Authorization:"Bearer owner"}})).json();
+  expect(all.documents).toHaveLength(4);
+});
 test("owner flows, live sections, persistence, mobile and reduced motion", async ({page}) => {
   page.on("pageerror", error => console.error("Browser error:", error.message));
   page.on("console", message => { if (message.type() === "error") console.error(message.text()); });
@@ -264,6 +363,20 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
   await expect(page.locator(".job-row")).toHaveCount(1);
   await expect(page.locator(".viewer-status")).toHaveText("Not applied");
+  await expect(page.getByRole("link",{name:"Apply on official site ↗"})).toBeVisible();
+  await put("applications","viewer-fixture",{
+    applied:true,method:"both",appliedAt:new Date("2025-01-01T00:00:00Z"),
+    rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
+  });
   await page.getByRole("button",{name:/^Applied \d/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator(".viewer-status")).toHaveText("Both");
+  await expect(page.getByLabel("Application status for viewer-fixture")).toHaveCount(0);
   await expect(page.getByRole("button",{name:/rejection received/})).toHaveCount(0);
+  await page.getByRole("button",{name:/^Referral applied \d/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator(".viewer-status")).toHaveText("Both");
+  await expect(page.getByText("Rejection received",{exact:true})).toBeVisible();
+  await expect(page.getByRole("button",{name:/rejection received/})).toHaveCount(0);
+  await expect(page.getByLabel("Application status for viewer-fixture")).toHaveCount(0);
 });
