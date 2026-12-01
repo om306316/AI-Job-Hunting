@@ -352,7 +352,7 @@ function App() {
                   {canEdit ? <div className="tracking-controls"><span className="tracking-label">Mark in tracker</span><div className="status-buttons" role="group" aria-label={`Application status for ${job.jobId}`}>
                     {([null, "direct", "referral", "both"] as const).map(method => {
                       const selected = method === null ? !application?.applied : !!application?.applied && methodOf(application) === method;
-                      return <button key={method || "not-applied"} type="button" aria-pressed={selected} disabled={pending.has(job.id)}
+                      return <button key={method || "not-applied"} type="button" data-status={method || "not-applied"} aria-pressed={selected} disabled={pending.has(job.id)}
                         title={method === null && application?.applied ? "Move back to Jobs and clear the tracked application and rejection status" : undefined}
                         onClick={() => { if (!selected) update(job, method); }}>{method === null ? "Not applied" : methodLabel(method)}</button>;
                     })}

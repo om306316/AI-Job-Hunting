@@ -845,7 +845,9 @@ with their closed badge. Refresh is additive/idempotent and never deletes histor
 
 The application-status buttons offer **Not applied**, **Applied** (direct),
 **Referral applied**, and **Both**, separately from the official external Apply
-link. The selected button is highlighted; selecting it again makes no write.
+link. The status colours are slate (Not applied), green (Applied), violet (Referral
+applied), and teal (Both); Remove listing is amber and the external Apply action
+stays blue. The selected status is filled; selecting it again makes no write.
 Both shares one
 persistent record across the Applied and Referral applied tabs; legacy records
 default to direct applications. Changing the method preserves application

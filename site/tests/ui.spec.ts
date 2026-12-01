@@ -134,6 +134,10 @@ test("Remove listing is visible on desktop and mobile and persists without delet
         await page.getByRole("button",{name:"Toggle color theme"}).click();
       }
       await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
+      const actionColors = await old.locator(".official-apply, .dismiss-opening, .status-buttons button")
+        .evaluateAll(buttons => buttons.map(button => getComputedStyle(button).borderColor));
+      expect(actionColors).toHaveLength(6);
+      expect(new Set(actionColors).size).toBe(6);
       await old.screenshot({path:path.join(screenshots,`status-buttons-${theme}-${label}.png`),animations:"disabled"});
     }
   }
