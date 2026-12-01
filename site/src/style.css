@@ -150,8 +150,8 @@ h2 { font-size: 21px; font-weight: 500; letter-spacing: -.5px; margin: 0; displa
 .closed { color: var(--cp-warning); font-size: 10px; }
 .rejection-button { font-size: 10px; text-align: left; background: none; color: var(--cp-text-soft); border: 1px solid var(--cp-border); padding: 5px 8px; border-radius: 6px; margin-top: 4px; }
 .rejection-button:hover, .rejection-button.is-rejected { color: var(--cp-danger); border-color: var(--cp-danger); }
-.dismiss-opening { font-size: 11px; text-align: left; background: none; color: var(--cp-text-muted); border: 1px solid var(--cp-border); padding: 8px; border-radius: 10px; }
-.dismiss-opening:hover { color: var(--cp-text); border-color: var(--cp-border-strong); }
+.dismiss-opening { width: 100%; min-height: 44px; font-size: 12px; font-weight: 600; text-align: center; background: var(--cp-accent-soft); color: var(--cp-accent); border: 1px solid var(--cp-accent); padding: 10px 12px; border-radius: 10px; }
+.dismiss-opening:hover { color: var(--cp-accent-hover); border-color: var(--cp-accent-hover); }
 .mini-label { font: 9px Consolas, monospace; }
 .empty { display: flex; align-items: center; justify-content: center; gap: 16px; min-height: 120px; border: 1px dashed var(--cp-border); border-radius: 16px; padding: 24px; }
 .empty > span { font-size: 28px; color: var(--cp-accent); }

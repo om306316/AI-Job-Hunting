@@ -867,8 +867,9 @@ never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
 Both application tabs retain search and newest-first application-time ordering.
 
-The owner-only **Opening closed now** button immediately removes that exact
-opening from the workspace's Jobs list. The separate `openingDismissals` record
+The owner-only **Remove listing** button appears above the tracking dropdown on
+each Jobs row, with a full-width, touch-sized control on desktop and mobile. It
+immediately removes that exact opening from the workspace's Jobs list. The separate `openingDismissals` record
 persists across reloads and normal tracker refreshes; a different job ID is not
 hidden. The toast offers Undo. This is a workspace dismissal, not a claim that
 the employer closed the role: no tracker/discovery/job records are deleted or

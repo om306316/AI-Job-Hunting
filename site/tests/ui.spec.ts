@@ -56,7 +56,7 @@ test("open-only loading preserves closed direct/referral history and same-ID reo
   await expect(page.locator('[data-job-id="closed-applied"] .closed')).toHaveText("Closed");
   expect(await application("closed-applied")).toEqual(original);
 });
-test("Opening closed now persists across refreshes without deleting jobs or application history", async ({page}) => {
+test("Remove listing is visible on desktop and mobile and persists without deleting history", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
   await put("privateConfig","owner",{email:"owner@example.com"});
   const fixture = {
@@ -86,13 +86,29 @@ test("Opening closed now persists across refreshes without deleting jobs or appl
   await page.getByRole("button",{name:/Continue with Google/}).click();
   await expect(page.locator(".job-row")).toHaveCount(2);
   const old = page.locator('[data-job-id="old-id"]');
-  await old.getByRole("button",{name:"Opening closed now",exact:true}).click();
+  const remove = old.getByRole("button",{name:"Remove listing",exact:true});
+  const screenshots = path.resolve("..",".tracker","screenshots");
+  mkdirSync(screenshots,{recursive:true});
+  for (const [label,width,height] of [["desktop",1440,1100],["mobile",390,844]] as const) {
+    await page.setViewportSize({width,height});
+    await remove.scrollIntoViewIfNeeded();
+    await expect(remove).toBeVisible();
+    await expect(remove).toBeEnabled();
+    const bounds = await remove.boundingBox();
+    if (!bounds) throw new Error("Remove listing button has no layout bounds");
+    expect(bounds.height).toBeGreaterThanOrEqual(44);
+    expect(bounds.x).toBeGreaterThanOrEqual(0);
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    await old.screenshot({path:path.join(screenshots,`remove-listing-${label}.png`),animations:"disabled"});
+  }
+  await remove.click();
   await expect(old).toHaveCount(0);
   await expect(page.locator('[data-job-id="new-id"]')).toBeVisible();
   await page.getByRole("button",{name:"Undo",exact:true}).click();
   await expect(old).toBeVisible();
   await expect(page.getByText("Opening restored to your list.")).toBeVisible();
-  await old.getByRole("button",{name:"Opening closed now",exact:true}).click();
+  await remove.click();
   await expect(old).toHaveCount(0);
   await expect(page.getByText("Removed from your openings, not from tracker history.")).toBeVisible();
   const dismissed = await (await fetch(`${base}/openingDismissals/old-id`,{headers:{Authorization:"Bearer owner"}})).json();
@@ -113,7 +129,7 @@ test("Opening closed now persists across refreshes without deleting jobs or appl
     await page.getByRole("button",{name}).click();
     await expect(page.locator(".job-row")).toHaveCount(2);
     await expect(page.locator('[data-job-id="both"]')).toBeVisible();
-    await expect(page.getByRole("button",{name:"Opening closed now",exact:true})).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Remove listing",exact:true})).toHaveCount(0);
   }
   for (const method of ["direct","referral","both"]) expect(await application(method)).toEqual(history[method]);
 });
@@ -518,7 +534,7 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await expect(page.getByLabel("Application status for viewer-fixture")).toHaveCount(0);
   await expect(page.getByRole("link",{name:/Run refresh on GitHub/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:/Refresh openings/})).toHaveCount(0);
-  await expect(page.getByRole("button",{name:"Opening closed now",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:"Remove listing",exact:true})).toHaveCount(0);
   await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
   await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
   await expect(page.locator(".job-row")).toHaveCount(1);
