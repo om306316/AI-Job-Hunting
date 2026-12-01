@@ -659,6 +659,7 @@ def workday_inventory(company, http, url):
     tenant, board = workday_coordinates(url)
     base = "https://" + parts.hostname + "/wday/cxs/" + tenant + "/" + board
     offset, total, summaries, seen = 0, None, [], set()
+    pagination_error = None
     http.inventory_ids = seen
     facets = {}
     http.progress_source = base
@@ -695,14 +696,18 @@ def workday_inventory(company, http, url):
             raise SourceError("Workday schema changed")
         # Workday returns a zero sentinel after the first page, even with rows.
         if total is not None and data["total"] not in (0, total):
-            raise SourceError("Workday total changed during pagination; retry next run")
+            pagination_error = "Workday total changed during pagination; retry next run"
+            break
         if total is None:
             total = data["total"]
             if total >= 2000:
                 raise SourceError("Workday search is capped at 2000 results; narrower verified facets required")
             http.enumerated = total
         if not rows and offset < total:
-            raise SourceError("Workday pagination ended early")
+            if not seen:
+                raise SourceError("Workday pagination ended early")
+            pagination_error = "Workday pagination ended early"
+            break
         for row in rows:
             path = row.get("externalPath")
             fields = row.get("bulletFields") or []
@@ -710,7 +715,8 @@ def workday_inventory(company, http, url):
             if not path and (not fields or not isinstance(fields[0], str)):
                 raise SourceError("Workday record has no application path or requisition identity")
             if key in seen:
-                raise SourceError("Workday repeated page")
+                pagination_error = "Workday repeated page"
+                break
             seen.add(key)
             http.seen_count = len(seen)
             if not path:
@@ -719,10 +725,18 @@ def workday_inventory(company, http, url):
                 continue
             if potential_role(row["title"]) and not OTHER_LEVEL.search(row["title"]):
                 summaries.append(path)
+        if pagination_error:
+            break
         offset += len(rows)
         if total > 20000:
             raise SourceError("Workday safety limit reached")
-    if len(seen) != total:
+    if pagination_error:
+        http.discovery_errors.append(
+            "{}; {} unique listings observed of initial total {}".format(
+                pagination_error, len(seen), total))
+        http.discovery_failure_kind = "parser_or_query_error"
+        http.enumerated = len(seen)
+    elif len(seen) != total:
         raise SourceError("Workday listing count mismatch")
     jobs = []
     http.partial_jobs = jobs

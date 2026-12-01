@@ -262,7 +262,11 @@ The portal repair identified these current, live-read official contracts:
 Workday discovers published India country/location facets, including custom
 country fields. Later pages' `total: 0` is a documented observed sentinel, not an
 empty inventory. Conflicting nonzero totals, repeated pages, early termination
-and an unfiltered 2,000-result cap fail conservatively. Eightfold explicitly
+keep coverage incomplete and report the unique listings actually observed.
+Already observed candidates can survive these pagination gaps only after the
+normal fresh detail/API and public-application checks succeed. A listing 429
+does not start detail enumeration for that inventory. An unfiltered
+2,000-result cap still fails conservatively. Eightfold explicitly
 requests and checks posting-date order: default distance ordering produced
 overlapping pages. Workday, Eightfold and SmartRecruiters fetch details for
 potentially relevant software titles after excluding clearly unwanted titles.
@@ -299,7 +303,10 @@ or notifications.
 It shares the refresh concurrency group to avoid overlapping scans, has no
 schedule, and preserves per-source incomplete/failed results even when the
 diagnostic job itself finishes successfully. Daily refreshes still check all
-registered companies.
+registered companies. To bound a targeted regression check, add, for example,
+`-f adapter=workday -f companies=Cisco`. Nonempty selections must name exact
+sources registered under that adapter; unknown names are rejected rather than
+silently skipped. Without `companies`, every source using the adapter is checked.
 
 Remaining portals use read-only official HTML/JSON-LD discovery and published
 ATS links. Generic discovery honors HTML `<base>` links.

@@ -7,6 +7,10 @@ on:
         required: true
         default: oracle
         type: string
+      companies:
+        description: Optional comma-separated exact source names; empty checks every source using the adapter
+        required: false
+        type: string
 concurrency:
   group: private-job-tracker
   cancel-in-progress: false
@@ -18,6 +22,7 @@ jobs:
     timeout-minutes: 20
     env:
       SOURCE_ADAPTER: ${{ inputs.adapter }}
+      SOURCE_COMPANIES: ${{ inputs.companies }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -39,6 +44,13 @@ jobs:
           selected = [company for company in COMPANIES if company.kind == adapter]
           if not selected:
               raise SystemExit("No registered sources use adapter: " + adapter)
+          raw_names = os.environ.get("SOURCE_COMPANIES", "")
+          names = {name.strip() for name in raw_names.split(",") if name.strip()}
+          unknown = names - {company.name for company in selected}
+          if unknown or (raw_names.strip() and not names):
+              raise SystemExit("Invalid source selection for adapter: " + adapter)
+          if names:
+              selected = [company for company in selected if company.name in names]
 
           def probe(company):
               http = Http(company, timeout=15)
@@ -59,6 +71,7 @@ jobs:
           result = {
               "diagnostic": "official_sources_read_only", "adapter": adapter,
               "source_head": os.environ["GITHUB_SHA"],
+              "selection": "explicit_sources" if names else "all_sources_for_adapter",
               "companies_checked": len(rows), "coverage": rows,
           }
           rendered = json.dumps(result, indent=2)

@@ -1,14 +1,57 @@
 import gzip
 import json
 import tempfile
+import textwrap
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 from job_tracker.cloud import export_state, main, record_success, restore_state, schedule_decision
+from job_tracker.companies import COMPANIES
 from job_tracker.models import Job, Coverage
 from job_tracker.store import Store, StateError
+
+
+class SourceDiagnosticsTests(unittest.TestCase):
+    def run_diagnostic(self, names, summary):
+        workflow = Path(__file__).parents[1] / ".github" / "workflows" / "verify-sources.yml"
+        script = workflow.read_text(encoding="utf-8").split("python - <<'PY'\n", 1)[1]
+        script = textwrap.dedent(script.rsplit("          PY", 1)[0])
+        with patch.dict("os.environ", {"SOURCE_ADAPTER": "oracle", "SOURCE_COMPANIES": names,
+                                      "GITHUB_SHA": "fixture", "GITHUB_STEP_SUMMARY": str(summary)}), \
+                patch("job_tracker.sources.Http") as http, \
+                patch("job_tracker.sources.collect") as collect, patch("builtins.print"):
+            http.return_value.request_count, http.return_value.wait_seconds = 1, 0
+            collect.side_effect = lambda company, **kwargs: Coverage(
+                company.name, "incomplete", company.career_url, errors=["Fixture metadata gap"])
+            try:
+                exec(compile(script, str(workflow), "exec"), {})
+            finally:
+                self.diagnostic_calls = [call.args[0].name for call in collect.call_args_list]
+
+    def test_source_diagnostics_select_exact_names_and_keep_incomplete_outcomes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary.md"
+            for names, expected in (
+                    ("", {company.name for company in COMPANIES if company.kind == "oracle"}),
+                    (" Dell Technologies , Hexaware ", {"Dell Technologies", "Hexaware"})):
+                with self.subTest(names=names):
+                    self.run_diagnostic(names, summary)
+                    result = json.loads(summary.read_text().split("```json\n", 1)[1].split("\n```", 1)[0])
+                    self.assertEqual(set(self.diagnostic_calls), expected)
+                    self.assertEqual(result["companies_checked"], len(expected))
+                    self.assertTrue(all(row["status"] == "incomplete" for row in result["coverage"]))
+                    self.assertTrue(all("jobs" not in row for row in result["coverage"]))
+
+    def test_invalid_source_selection_cannot_silently_run_a_subset_or_the_entire_adapter(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for names in ("Dell Technologies,Unknown", "Cisco", ", ,"):
+                with self.subTest(names=names), self.assertRaisesRegex(SystemExit, "Invalid source selection"):
+                    try:
+                        self.run_diagnostic(names, Path(temp) / "summary.md")
+                    finally:
+                        self.assertEqual(self.diagnostic_calls, [])
 
 
 class CloudStateTests(unittest.TestCase):

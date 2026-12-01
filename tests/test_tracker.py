@@ -329,6 +329,39 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(http.calls[1][1]["appliedFacets"], {"locationCountry": ["india-country-id"]})
         self.assertEqual(http.calls[2][1]["offset"], 20)
 
+    def test_workday_pagination_gaps_keep_independently_verified_known_candidates(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        row = {"externalPath": "/job/India/123", "title": "Software Engineer II"}
+        detail = {"jobPostingInfo": {
+            "jobReqId": "123", "title": row["title"], "location": "India",
+            "timeType": "Full time", "jobDescription": job().description,
+            "externalUrl": company.career_url + row["externalPath"],
+            "canApply": True, "posted": True}}
+        for following, reason in (
+                ({"total": 3, "jobPostings": [row]}, "total changed"),
+                ({"total": 2, "jobPostings": [row]}, "repeated page"),
+                ({"total": 0, "jobPostings": []}, "ended early")):
+            with self.subTest(reason=reason):
+                http = FakeHttp(company, [
+                    {"total": 2, "jobPostings": [row]}, following, detail, detail],
+                    "<p>Public job application</p>")
+                result = collect(company, http=http)
+                self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 1, 1))
+                self.assertEqual(result.failure_kind, "parser_or_query_error")
+                self.assertIn(reason, result.errors[0])
+                self.assertTrue(result.jobs[0].verified)
+                self.assertEqual(len(http.calls), 5)
+
+    def test_workday_pagination_rate_limit_does_not_trigger_detail_requests(self):
+        company = Company("Example", "https://example.wd5.myworkdayjobs.com/External", "workday")
+        row = {"externalPath": "/job/India/123", "title": "Software Engineer II"}
+        http = FakeHttp(company, [
+            {"total": 2, "jobPostings": [row]}, SourceError("HTTP 429", "source_rate_limited")])
+        result = collect(company, http=http)
+        self.assertEqual((result.status, result.seen, result.eligible), ("incomplete", 1, 0))
+        self.assertEqual(result.failure_kind, "source_rate_limited")
+        self.assertEqual(len(http.calls), 2)
+
     def test_workday_shared_host_uses_exact_tenant_and_site_not_hostname(self):
         for tenant, site in (("wf", "wellsfargojobs"), ("fmr", "FidelityCareers")):
             owner = Company("Example", "https://wd1.myworkdaysite.com/recruiting/" +
