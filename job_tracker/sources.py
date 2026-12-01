@@ -66,6 +66,8 @@ class Http:
         self.last_request = 0.0
         self.lock = threading.Lock()
         self.opener = build_opener(RestrictedRedirect(self.allowed))
+        self.request_count = 0
+        self.wait_seconds = 0.0
 
     def allowed(self, url):
         parts = urlsplit(canonical(url))
@@ -86,8 +88,10 @@ class Http:
             with Http.eightfold_lock if eightfold_source else Http.workday_lock if workday_source else self.lock:
                 last = Http.eightfold_last_request if eightfold_source else Http.workday_last_request if workday_source else self.last_request
                 interval = 3.0 if eightfold_source else 2.0 if workday_source else .15
-                time.sleep(max(0, interval - (time.monotonic() - last),
-                               Http.workday_not_before - time.monotonic() if workday_source else 0))
+                wait = max(0, interval - (time.monotonic() - last),
+                           Http.workday_not_before - time.monotonic() if workday_source else 0)
+                self.wait_seconds += wait
+                time.sleep(wait)
                 if eightfold_source:
                     Http.eightfold_last_request = time.monotonic()
                 elif workday_source:
@@ -100,6 +104,7 @@ class Http:
                 "Content-Type": "application/json",
             })
             try:
+                self.request_count += 1
                 with self.opener.open(req, timeout=self.timeout) as response:
                     raw = response.read(16_000_001)
                     if len(raw) > 16_000_000:
@@ -125,10 +130,12 @@ class Http:
                 if workday_source and exc.code == 429:
                     with Http.workday_lock:
                         Http.workday_not_before = max(Http.workday_not_before, time.monotonic() + seconds)
+                self.wait_seconds += seconds
                 time.sleep(seconds)
             except (URLError, TimeoutError, OSError) as exc:
                 if attempt == self.retries:
                     raise SourceError("{}: {}".format(url, exc), "portal_unavailable") from exc
+                self.wait_seconds += 2 ** attempt
                 time.sleep(2 ** attempt)
         raise SourceError("Request attempts exhausted")
 
@@ -664,10 +671,13 @@ def workday(company, http, url):
 def eightfold(company, http, query=""):
     parts = urlsplit(company.career_url)
     base = "https://" + parts.netloc
-    _, config = http.get(company.career_url)
-    domain = re.search(r'_EF_GROUP_ID\s*=\s*["\']([^"\']+)', config)
-    if not domain or domain.group(1) != company.board:
-        raise SourceError("Eightfold public employer-domain configuration mismatch")
+    bootstrap = (company.career_url, company.board)
+    if getattr(http, "eightfold_bootstrap", None) != bootstrap:
+        _, config = http.get(company.career_url)
+        domain = re.search(r'_EF_GROUP_ID\s*=\s*["\']([^"\']+)', config)
+        if not domain or domain.group(1) != company.board:
+            raise SourceError("Eightfold public employer-domain configuration mismatch")
+        http.eightfold_bootstrap = bootstrap
     offset, total, jobs, seen = 0, None, [], set()
     http.partial_jobs = jobs
     http.partial_metadata = {}

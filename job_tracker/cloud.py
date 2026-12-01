@@ -1,6 +1,7 @@
 """Portable, private cloud state without local email configuration or receipts."""
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,10 @@ from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 
 from .store import StateError, run_lock
+
+
+CHUNK_SIZE = 8 * 1024 * 1024
+MAX_STATE_SIZE = 256 * 1024 * 1024
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -71,7 +76,7 @@ def record_success(receipt, run_id, completed=None):
         staged.replace(receipt)
 
 
-def export_state(directory, output):
+def export_state(directory, output, chunked=False):
     directory, output = Path(directory), Path(output)
     source = directory / "tracker.sqlite3"
     if not source.is_file():
@@ -92,6 +97,30 @@ def export_state(directory, output):
             finally:
                 original.close()
                 copied.close()
+            if chunked:
+                output.mkdir(exist_ok=True)
+                parts, total, digest = [], 0, hashlib.sha256()
+                with clean.open("rb") as reader:
+                    while True:
+                        chunk = reader.read(CHUNK_SIZE)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > MAX_STATE_SIZE:
+                            raise StateError("Cloud state exceeds 256 MiB safety limit")
+                        name = "part-{:03d}.bin".format(len(parts))
+                        staged = Path(temp) / name
+                        staged.write_bytes(chunk)
+                        digest.update(chunk)
+                        parts.append({"name": name, "size": len(chunk),
+                                      "sha256": hashlib.sha256(chunk).hexdigest()})
+                for part in parts:
+                    (Path(temp) / part["name"]).replace(output / part["name"])
+                manifest = Path(temp) / "manifest.json"
+                manifest.write_text(json.dumps({"version": 1, "size": total,
+                    "sha256": digest.hexdigest(), "parts": parts}, indent=2) + "\n", encoding="utf-8")
+                manifest.replace(output / "manifest.json")
+                return
             compressed = Path(temp) / "state.gz"
             with clean.open("rb") as reader, compressed.open("wb") as target:
                 with gzip.GzipFile(filename="", mode="wb", fileobj=target, mtime=0) as writer:
@@ -99,7 +128,38 @@ def export_state(directory, output):
             compressed.replace(output)
 
 
+def restore_chunks(source, writer):
+    try:
+        manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise StateError("Cannot read cloud snapshot manifest") from exc
+    if (not isinstance(manifest, dict) or type(manifest.get("version")) is not int
+            or manifest["version"] != 1 or type(manifest.get("size")) is not int
+            or not 0 < manifest["size"] <= MAX_STATE_SIZE
+            or not isinstance(manifest.get("parts"), list)
+            or not 0 < len(manifest["parts"]) <= MAX_STATE_SIZE // CHUNK_SIZE):
+        raise StateError("Invalid cloud snapshot manifest")
+    total, digest = 0, hashlib.sha256()
+    for index, part in enumerate(manifest["parts"]):
+        if (not isinstance(part, dict) or part.get("name") != "part-{:03d}.bin".format(index)
+                or type(part.get("size")) is not int or not 0 < part["size"] <= CHUNK_SIZE):
+            raise StateError("Invalid cloud snapshot part")
+        try:
+            with (source / part["name"]).open("rb") as reader:
+                chunk = reader.read(CHUNK_SIZE + 1)
+        except OSError as exc:
+            raise StateError("Cannot read cloud snapshot part") from exc
+        if len(chunk) != part["size"] or hashlib.sha256(chunk).hexdigest() != part.get("sha256"):
+            raise StateError("Cloud snapshot part integrity check failed")
+        total += len(chunk)
+        digest.update(chunk)
+        writer.write(chunk)
+    if total != manifest["size"] or digest.hexdigest() != manifest.get("sha256"):
+        raise StateError("Cloud snapshot integrity check failed")
+
+
 def restore_state(source, directory):
+    source = Path(source)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     target = directory / "tracker.sqlite3"
@@ -109,15 +169,19 @@ def restore_state(source, directory):
         with tempfile.TemporaryDirectory(dir=directory) as temp:
             restored = Path(temp) / "tracker.sqlite3"
             size = 0
-            with gzip.open(source, "rb") as reader, restored.open("wb") as writer:
-                while True:
-                    chunk = reader.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    size += len(chunk)
-                    if size > 256 * 1024 * 1024:
-                        raise StateError("Cloud state exceeds 256 MiB safety limit")
-                    writer.write(chunk)
+            with restored.open("wb") as writer:
+                if source.is_dir():
+                    restore_chunks(source, writer)
+                else:
+                    with gzip.open(source, "rb") as reader:
+                        while True:
+                            chunk = reader.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            size += len(chunk)
+                            if size > MAX_STATE_SIZE:
+                                raise StateError("Cloud state exceeds 256 MiB safety limit")
+                            writer.write(chunk)
             database = sqlite3.connect(str(restored))
             try:
                 if database.execute("PRAGMA quick_check").fetchone()[0] != "ok":
@@ -135,6 +199,8 @@ def main():
     export = commands.add_parser("export")
     export.add_argument("--state-dir", required=True)
     export.add_argument("--output", required=True)
+    export.add_argument("--chunked", action="store_true",
+                        help="Write a checksummed, Git-delta-friendly snapshot directory")
     restore = commands.add_parser("restore")
     restore.add_argument("--state-dir", required=True)
     restore.add_argument("--input", required=True)
@@ -148,7 +214,7 @@ def main():
     success.add_argument("--completed-at")
     args = parser.parse_args()
     if args.command == "export":
-        export_state(args.state_dir, args.output)
+        export_state(args.state_dir, args.output, chunked=args.chunked)
     elif args.command == "restore":
         restore_state(args.input, args.state_dir)
     elif args.command == "record-success":

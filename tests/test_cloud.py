@@ -12,6 +12,51 @@ from job_tracker.store import Store, StateError
 
 
 class CloudStateTests(unittest.TestCase):
+    def test_chunked_snapshot_preserves_every_table_and_rejects_corruption_or_traversal(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(root / "source")
+            try:
+                run = store.start_run()
+                job = Job("Example", "one", "Software Engineer II", "https://example.com/one", "India",
+                          "Build APIs. " * 200, tier="confirmed", verified=True)
+                digest = store.save_run(run, [Coverage("Example", "complete", "official", 1, 1, jobs=[job])])
+                store.claim(digest)
+                store.resolve(digest, "accepted", "private@example.test")
+                legacy, chunks = root / "legacy.gz", root / "snapshot"
+                export_state(store.directory, legacy)
+                with patch("job_tracker.cloud.CHUNK_SIZE", 4096):
+                    export_state(store.directory, chunks, chunked=True)
+                manifest = json.loads((chunks / "manifest.json").read_text())
+                combined = b"".join((chunks / part["name"]).read_bytes() for part in manifest["parts"])
+                self.assertEqual(combined, gzip.decompress(legacy.read_bytes()))
+                self.assertNotIn(b"private@example.test", combined)
+                restore_state(chunks, root / "restored")
+                restored = Store(root / "restored")
+                try:
+                    self.assertEqual(list(map(tuple, store.db.execute("SELECT * FROM jobs"))),
+                                     list(map(tuple, restored.db.execute("SELECT * FROM jobs"))))
+                    self.assertEqual(restored.db.execute("SELECT status FROM outbox").fetchone()[0], "accepted")
+                    self.assertEqual(restored.db.execute("SELECT COUNT(*) FROM outbox_jobs").fetchone()[0], 1)
+                finally:
+                    restored.close()
+                first = chunks / manifest["parts"][0]["name"]
+                original = first.read_bytes()
+                first.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                with self.assertRaises(StateError):
+                    restore_state(chunks, root / "corrupt")
+                self.assertFalse((root / "corrupt/tracker.sqlite3").exists())
+                first.write_bytes(original)
+                manifest["parts"][0]["name"] = "../legacy.gz"
+                (chunks / "manifest.json").write_text(json.dumps(manifest))
+                with self.assertRaises(StateError):
+                    restore_state(chunks, root / "traversal")
+                (chunks / "manifest.json").unlink()
+                with self.assertRaises(StateError):
+                    restore_state(chunks, root / "missing-manifest")
+            finally:
+                store.close()
+
     def test_scheduled_backup_skips_only_a_successful_refresh_after_nine_ist_today(self):
         with tempfile.TemporaryDirectory() as temp:
             receipt = Path(temp) / "refresh-success.json"

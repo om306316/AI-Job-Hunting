@@ -3,8 +3,6 @@ on:
   schedule:
     - cron: "30 3 * * *"
     - cron: "17 4 * * *"
-    # One-date registration check; removed after observing a real schedule event.
-    - cron: "7 6 1 12 *"
   workflow_dispatch:
 concurrency:
   group: private-job-tracker
@@ -48,7 +46,13 @@ jobs:
       - name: Restore durable history
         id: restore
         if: steps.freshness.outputs.refresh == 'true'
-        run: python -m job_tracker.cloud restore --input .cloud-state/tracker.sqlite3.gz --state-dir .tracker
+        shell: bash
+        run: |
+          source=.cloud-state/tracker.sqlite3.gz
+          if [ -d .cloud-state/snapshot ]; then
+            source=.cloud-state/snapshot
+          fi
+          python -m job_tracker.cloud restore --input "$source" --state-dir .tracker
       - name: Refresh all companies and sync site only
         id: refresh
         if: steps.freshness.outputs.refresh == 'true'
@@ -81,11 +85,11 @@ jobs:
         if: always() && steps.restore.outcome == 'success'
         shell: bash
         run: |
-          python -m job_tracker.cloud export --state-dir .tracker --output .cloud-state/tracker.sqlite3.gz
+          python -m job_tracker.cloud export --state-dir .tracker --output .cloud-state/snapshot --chunked
           cd .cloud-state
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- tracker.sqlite3.gz
+          git add -- snapshot
           if [ -f refresh-success.json ]; then
             git add -- refresh-success.json
           fi

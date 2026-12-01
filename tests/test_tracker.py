@@ -393,6 +393,8 @@ class SourceTests(unittest.TestCase):
             self.assertEqual(len(jobs), 1)
             self.assertEqual(http.enumerated, 1)
             self.assertIn("query=C%23", http.calls[1][0])
+            self.assertEqual(sum(url == company.career_url for url, _ in http.calls), 1)
+            self.assertEqual(sum("/search?" in url for url, _ in http.calls), 2)
             limited = collect(company, http=FakeHttp(
                 company, [SourceError("HTTP 429", "source_rate_limited")], page))
             self.assertEqual(limited.scope, "targeted_keyword_queries")
@@ -948,7 +950,7 @@ class DigestTests(unittest.TestCase):
 
     def test_every_run_dispatches_all_monitored_companies(self):
         with tempfile.TemporaryDirectory() as directory:
-            with patch("job_tracker.__main__.collect", side_effect=lambda c, *args: Coverage(
+            with patch("job_tracker.__main__.collect", side_effect=lambda c, *args, **kwargs: Coverage(
                     c.name, "complete", c.career_url)) as collector, patch("sys.stderr"), patch("sys.stdout"):
                 self.assertEqual(main(["--state-dir", directory, "run"]), 0)
                 self.assertEqual({call.args[0].name for call in collector.call_args_list},

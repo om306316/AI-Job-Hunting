@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .companies import COMPANIES
-from .sources import collect
+from .sources import Http, collect
 from .store import StateError, Store, run_lock
 
 
@@ -53,14 +53,23 @@ def export_pending(store):
     return payload
 
 
+def measured_collect(company, timeout, max_pages):
+    started = time.monotonic()
+    http = Http(company, timeout)
+    coverage = collect(company, timeout, max_pages, http=http)
+    return coverage, {"company": company.name, "seconds": round(time.monotonic() - started, 3),
+                      "http_attempts": http.request_count, "wait_seconds": round(http.wait_seconds, 3)}
+
+
 def execute_run(store, args):
     identifier = store.start_run()
-    coverages = []
+    coverages, profile = [], []
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        futures = {pool.submit(collect, company, args.timeout, args.max_pages): company
+        futures = {pool.submit(measured_collect, company, args.timeout, args.max_pages): company
                    for company in COMPANIES}
         for future in as_completed(futures):
-            coverage = future.result()
+            coverage, timing = future.result()
+            profile.append(timing)
             coverages.append(coverage)
             print("{}: {} ({} listings, {} confirmed, {} needs review){}".format(
                 coverage.company, coverage.status, coverage.seen, coverage.eligible, coverage.needs_review,
@@ -69,13 +78,15 @@ def execute_run(store, args):
     digest_id = store.save_run(identifier, coverages)
     status = store.status()
     atomic_write(store.directory / "latest-coverage.json", json.dumps(status, indent=2, ensure_ascii=False))
+    atomic_write(store.directory / "latest-profile.json", json.dumps(profile, indent=2))
     export_pending(store)
     return {"run_id": identifier, "companies_checked": len(coverages),
             "complete": sum(c.status == "complete" for c in coverages),
             "incomplete": sum(c.status == "incomplete" for c in coverages),
             "failed": sum(c.status == "failed" for c in coverages),
             "eligible": sum(c.eligible for c in coverages),
-            "needs_review": sum(c.needs_review for c in coverages), "pending_digest": digest_id}
+            "needs_review": sum(c.needs_review for c in coverages), "pending_digest": digest_id,
+            "profile": sorted(profile, key=lambda row: -row["seconds"])}
 
 
 def daily_sinks(store, config, dry_run):

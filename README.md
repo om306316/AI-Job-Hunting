@@ -513,14 +513,27 @@ key, paid Firebase service or LLM at runtime. The masked repository secret
 `JOB_TRACKER_OWNER_EMAIL` supplies the intended owner without committing local
 delivery configuration.
 
-Each run restores `tracker.sqlite3.gz` from the durable `tracker-state` branch,
+Each run restores the checksummed `snapshot` directory from the durable
+`tracker-state` branch (legacy branches without that directory restore
+`tracker.sqlite3.gz`),
 runs `python -m job_tracker refresh-sync --workers 8 --timeout 15 --max-pages 8`,
 then commits the updated state back without force-pushing. State is not an
 evictable Actions cache or expiring artifact. Discovery timestamps, baseline
 membership and notified IDs survive; email payloads, receipts and errors are
 removed from the cloud copy, and local credential/config files are never copied.
-The original PC database is not sanitized or replaced. Git history grows over
-time and should be monitored.
+The original PC database is not sanitized or replaced. The snapshot splits the
+same sanitized SQLite bytes into fixed 8 MiB parts so Git can delta-compress
+changes instead of storing a nearly new gzip stream each run. Its manifest
+checks every part and the complete database before atomic restoration. A corrupt
+snapshot fails visibly rather than falling back to an older gzip. The first
+migration adds one baseline; all previous commits and the old gzip are retained,
+not pruned. Working checkout disk use increases to the uncompressed database
+size, while future Git growth is substantially smaller. Git history still grows
+and should be monitored; nothing deletes discovery or notification history.
+On two real same-day snapshots, a local Git thin-pack benchmark measured
+298,979 bytes for the chunked update versus 11,306,522 bytes for gzip (97.4%
+less), after a 10,558,471-byte initial chunk baseline. This is measured delta
+pack size, not a guarantee of GitHub's eventual repository-size accounting.
 
 `refresh-sync` never loads a mail transport. Partial/failed coverage is reported
 as a workflow warning, not a claim of complete coverage; previous verified jobs
@@ -533,6 +546,12 @@ the site uses run metadata so unchanged job documents are not rewritten daily.
 Identity-token GET requests have two bounded retries for transient server errors;
 permission denials are not retried. Exhausted authentication failures remain
 visible failures, with collected history still persisted for the next run.
+Structured results include per-company elapsed seconds, HTTP attempts and
+explicit throttle/retry wait seconds (`latest-profile.json` locally). These do
+not include connection/response time in the wait counter. Microsoft keyword
+queries share their verified Eightfold bootstrap configuration within one run;
+every inventory page and required job/application verification remains fresh.
+Workers, page limits, pacing and eligibility are unchanged.
 
 The site's cloud Refresh control opens the GitHub Actions page.
 Sign in to GitHub and choose **Run workflow**; the site cannot anonymously
@@ -738,6 +757,15 @@ user-owned application records are separate in `applications`. Sync never writes
 or deletes `applications`. Firestore rules deny browser writes to tracker data
 and enforce an exact application-field shape, real job reference and server
 timestamps. Keep using the same SQLite database to retain discovery/baseline dates.
+The first optimized sync reconciles the whole jobs collection and advertises
+`syncSchema: 1` only when all records have an explicit boolean `closed` field.
+Later syncs and browser listeners query open jobs, avoiding accumulated closed
+history reads. Closed records are never deleted; the browser separately listens
+to applied job IDs missing from the open query, preserving closed Applied,
+Referral applied and Both rows. Same-ID reopening remains supported. Legacy
+metadata keeps full collection loading until migration is safe. Sync reports
+logical document reads and proposed/actual writes; these counters are not a
+Firebase billing export and exclude rule-dependent reads and reconnects.
 
 `python -m job_tracker daily` now performs **one full source refresh**, then
 independently attempts site sync and Outlook delivery. stdout reports `sinks.site`
@@ -762,8 +790,8 @@ without sending email. It retains source coverage failures for subsequent runs.
 Without a running worker, the site honestly shows "Waiting for the tracker on
 your PC"; it cannot wake a sleeping/offline machine. The existing native morning
 automation can continue calling `daily`. A local worker has no automatic startup.
-Default polling reads two small documents per minute; full sync reads the job
-collection and writes only changed records. Monitor Spark's free quotas.
+Default polling reads two small documents per minute; migrated sync reads open
+jobs and writes only changed records. Monitor Spark's free quotas.
 
 ### Local verification
 

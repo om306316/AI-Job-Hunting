@@ -61,6 +61,7 @@ class Firestore:
         project = settings["project_id"]
         host = os.getenv("FIRESTORE_EMULATOR_HOST")
         self.credentials = None
+        self.read_count = 0
         if host:
             if not project.startswith("demo-") or host not in ("127.0.0.1:8080", "localhost:8080"):
                 raise StateError("Emulator sync requires a demo- project on localhost:8080")
@@ -120,6 +121,7 @@ class Firestore:
 
     def get(self, collection, identifier):
         result = self.request("GET", "/" + collection + "/" + identifier)
+        self.read_count += 1
         return {k: decode(v) for k, v in result.get("fields", {}).items()} if result else None
 
     def all(self, collection):
@@ -129,12 +131,35 @@ class Firestore:
             if token:
                 params["pageToken"] = token
             result = self.request("GET", "/" + collection + "?" + urlencode(params)) or {}
+            self.read_count += max(1, len(result.get("documents", [])))
             for doc in result.get("documents", []):
                 records[doc["name"].rsplit("/", 1)[1]] = {
                     k: decode(v) for k, v in doc.get("fields", {}).items()}
             token = result.get("nextPageToken")
             if not token:
                 return records
+
+    def open_jobs(self):
+        rows = self.request("POST", ":runQuery", {"structuredQuery": {
+            "from": [{"collectionId": "trackerJobs"}],
+            "where": {"fieldFilter": {"field": {"fieldPath": "closed"},
+                                     "op": "EQUAL", "value": {"booleanValue": False}}}}})
+        if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+            raise StateError("Invalid Firestore open-job query response")
+        records = {}
+        for row in rows:
+            if "document" not in row:
+                if "readTime" not in row:
+                    raise StateError("Incomplete Firestore open-job query response")
+                continue
+            doc = row["document"]
+            identifier = doc["name"].rsplit("/", 1)[1]
+            record = {k: decode(v) for k, v in doc.get("fields", {}).items()}
+            if identifier in records or record.get("closed") is not False:
+                raise StateError("Firestore open-job query returned invalid records")
+            records[identifier] = record
+        self.read_count += max(1, len(records))
+        return records
 
     def put(self, collection, identifier, data):
         self.request("PATCH", "/" + collection + "/" + identifier,
@@ -184,18 +209,23 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
             return {"status": "dry_run", "jobs": len(documents), "writes": 0}
         settings = settings or config(store.directory)
         remote = Firestore(settings)
-    existing = remote.all("trackerJobs")
+    started_reads = getattr(remote, "read_count", 0)
+    previous = remote.get("trackerMeta", "status") or {}
+    existing = remote.open_jobs() if previous.get("syncSchema") == 1 else remote.all("trackerJobs")
+    job_reads = max(1, len(existing))
     writes = 0
     for identifier, record in documents.items():
         if existing.get(identifier) != record:
             if not dry_run:
                 remote.put("trackerJobs", identifier, record)
             writes += 1
+        existing[identifier] = record
     for identifier in closed_ids:
         if identifier in existing and not existing[identifier].get("closed"):
             if not dry_run:
                 remote.put("trackerJobs", identifier, dict(existing[identifier], closed=True))
             writes += 1
+            existing[identifier] = dict(existing[identifier], closed=True)
     coverage = status["coverage"]
     metadata = {
         "lastRefreshed": (status["latest_run"] or {}).get("finished"),
@@ -205,9 +235,9 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
         "limitations": ["{} ({})".format(c["company"], c["status"])
                         for c in coverage if c["status"] != "complete"],
         "refreshState": "idle",
+        "syncSchema": 1 if all(type(record.get("closed")) is bool for record in existing.values()) else 0,
     }
     job_writes = writes
-    previous = remote.get("trackerMeta", "status") or {}
     mode = os.getenv("JOB_TRACKER_REFRESH_MODE") or previous.get("refreshMode")
     if mode == "cloud":
         metadata["refreshMode"] = "cloud"
@@ -227,4 +257,5 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
                 remote.put("privateConfig", "owner", owner)
             writes += 1
     return {"status": "dry_run" if dry_run else "synced", "jobs": len(documents),
-            "writes": writes, "job_writes": job_writes}
+            "writes": writes, "job_writes": job_writes, "job_reads": job_reads,
+            "reads": getattr(remote, "read_count", 0) - started_reads}

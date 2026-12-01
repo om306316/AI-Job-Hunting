@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest.mock import patch
 from job_tracker.models import Job, Coverage
 from job_tracker.store import Store, StateError
-from job_tracker.site_sync import Firestore, sync, document_id
+from job_tracker.site_sync import Firestore, sync, document_id, encode
 from job_tracker.__main__ import daily_sinks, main
 
 
@@ -14,6 +14,8 @@ class Remote:
         self.data = {"applications": {"keep": {"applied": True}}}
     def all(self, collection):
         return dict(self.data.get(collection, {}))
+    def open_jobs(self):
+        return {key: value for key, value in self.all("trackerJobs").items() if value.get("closed") is False}
     def get(self, collection, identifier):
         return self.data.get(collection, {}).get(identifier)
     def put(self, collection, identifier, data):
@@ -63,6 +65,33 @@ class AuthRefreshTests(unittest.TestCase):
         with patch("urllib3.util.retry.time.sleep"), self.assertRaises(StateError):
             self.remote._refresh_credentials()
         self.assertEqual(self.calls, 3)
+
+
+class QueryTests(unittest.TestCase):
+    def setUp(self):
+        self.remote = Firestore.__new__(Firestore)
+        self.remote.read_count = 0
+    def test_open_query_reads_every_returned_document_and_uses_boolean_predicate(self):
+        rows = [{"document": {"name": "projects/demo/documents/trackerJobs/" + identifier,
+                              "fields": {"closed": encode(False), "title": encode(identifier)}}}
+                for identifier in ("one", "two")]
+        with patch.object(self.remote, "request", return_value=rows) as request:
+            self.assertEqual(set(self.remote.open_jobs()), {"one", "two"})
+        self.assertEqual(self.remote.read_count, 2)
+        self.assertEqual(request.call_args.args[:2], ("POST", ":runQuery"))
+        predicate = request.call_args.args[2]["structuredQuery"]["where"]["fieldFilter"]
+        self.assertEqual(predicate, {"field": {"fieldPath": "closed"},
+                                     "op": "EQUAL", "value": {"booleanValue": False}})
+    def test_empty_query_counts_minimum_read_and_invalid_results_fail_visibly(self):
+        with patch.object(self.remote, "request", return_value=[{"readTime": "2026-12-01T00:00:00Z"}]):
+            self.assertEqual(self.remote.open_jobs(), {})
+        self.assertEqual(self.remote.read_count, 1)
+        record = {"document": {"name": "trackerJobs/one", "fields": {"closed": encode(False)}}}
+        for rows in ({}, [{}], [record, record],
+                     [{"document": {"name": "trackerJobs/closed", "fields": {"closed": encode(True)}}}]):
+            with self.subTest(rows=rows), patch.object(self.remote, "request", return_value=rows):
+                with self.assertRaises(StateError):
+                    self.remote.open_jobs()
 
 
 class SyncTests(unittest.TestCase):
@@ -123,6 +152,28 @@ class SyncTests(unittest.TestCase):
         self.save([]); sync(self.store, self.remote)
         self.assertTrue(self.remote.data["trackerJobs"][document_id("Example", "one")]["closed"])
         self.assertEqual(self.remote.data["applications"]["keep"], {"applied":True})
+    def test_open_only_reconciliation_keeps_closed_history_and_reopens_same_id(self):
+        self.save(["one"])
+        sync(self.store, self.remote)
+        self.save([])
+        sync(self.store, self.remote)
+        closed = dict(self.remote.data["trackerJobs"])
+        result = sync(self.store, self.remote)
+        self.assertEqual(result["job_reads"], 1)
+        self.assertEqual(result["writes"], 0)
+        self.assertEqual(self.remote.data["trackerJobs"], closed)
+        with patch.object(self.remote, "all", side_effect=AssertionError("No full collection scan")):
+            with patch.object(self.remote, "open_jobs", return_value={}):
+                self.save(["one"])
+                self.assertEqual(sync(self.store, self.remote)["job_writes"], 1)
+        self.assertFalse(self.remote.data["trackerJobs"][document_id("Example", "one")]["closed"])
+    def test_legacy_missing_closed_field_keeps_full_scan_until_repaired(self):
+        self.save(["one"])
+        self.remote.put("trackerJobs", document_id("Example", "one"), {"title": "Legacy"})
+        with patch.object(self.remote, "open_jobs", side_effect=AssertionError("Legacy must reconcile first")):
+            sync(self.store, self.remote)
+        self.assertEqual(self.remote.get("trackerMeta", "status")["syncSchema"], 1)
+        self.assertEqual(sync(self.store, self.remote)["writes"], 0)
     def test_sinks_are_independent(self):
         with patch("job_tracker.site_sync.sync", side_effect=StateError("site offline")), \
              patch("job_tracker.delivery.deliver", return_value={"delivery":"verified_sent"}) as mail, \

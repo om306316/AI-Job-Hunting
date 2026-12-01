@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWithPopup, signOut, type User } from "firebase/auth";
-import { collection, doc, onSnapshot, runTransaction, serverTimestamp, setDoc, type Timestamp } from "firebase/firestore";
+import { collection, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
 import { emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
@@ -102,24 +102,66 @@ function App() {
       setWorkspaceError("Signed in, but the private workspace could not be loaded. The tracker administrator may need to finish owner access and the first sync. " + e.message);
       setLoading(false);
     };
+    let stopJobs: (() => void) | undefined, openOnly: boolean | undefined;
+    let rows: Job[] = [], appRows: Record<string, Application> = {};
+    let haveJobs = false, haveApplications = false, jobsFromServer = false;
+    const closedRows = new Map<string, Job>(), closedStops = new Map<string, () => void>();
+    const closedFromServer = new Set<string>();
+    const reconcileJobs = () => {
+      if (disposed || !haveJobs || !haveApplications) return;
+      const visible = new Set(rows.map(row => row.id));
+      const wanted = new Set(openOnly ? Object.keys(appRows).filter(id => appRows[id].applied && !visible.has(id)) : []);
+      for (const [id, stop] of closedStops) {
+        if (!wanted.has(id)) {
+          stop(); closedStops.delete(id); closedRows.delete(id); closedFromServer.delete(id);
+        }
+      }
+      for (const id of wanted) {
+        if (!closedStops.has(id)) {
+          closedStops.set(id, onSnapshot(doc(connection.db, "trackerJobs", id), { includeMetadataChanges: true }, snapshot => {
+            if (disposed) return;
+            if (snapshot.exists()) closedRows.set(id, { ...snapshot.data(), id } as Job);
+            else closedRows.delete(id);
+            if (!snapshot.metadata.fromCache) closedFromServer.add(id);
+            reconcileJobs();
+          }, failed));
+        }
+      }
+      setJobs([...rows, ...Array.from(closedRows.values()).filter(row => !visible.has(row.id))]);
+      if (jobsFromServer && Array.from(wanted).every(id => closedFromServer.has(id))) ready("jobs", false);
+      else confirmed.delete("jobs");
+    };
     const stops = [
       onSnapshot(doc(connection.db, "privateConfig", "owner"), { includeMetadataChanges: true }, snapshot => {
         setCanEdit(snapshot.data()?.email === user.email); ready("access", snapshot.metadata.fromCache);
       }, failed),
-      onSnapshot(collection(connection.db, "trackerJobs"), { includeMetadataChanges: true }, snapshot => {
-        setJobs(snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job)); ready("jobs", snapshot.metadata.fromCache);
-      }, failed),
       onSnapshot(collection(connection.db, "applications"), { includeMetadataChanges: true }, snapshot => {
-        setApplications(Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]))); ready("applications", snapshot.metadata.fromCache);
+        appRows = Object.fromEntries(snapshot.docs.map(d => [d.id, d.data() as Application]));
+        haveApplications = true; setApplications(appRows); reconcileJobs();
+        ready("applications", snapshot.metadata.fromCache);
       }, failed),
       onSnapshot(doc(connection.db, "trackerMeta", "status"), { includeMetadataChanges: true }, snapshot => {
-        setMeta(snapshot.data() || {}); ready("meta", snapshot.metadata.fromCache);
+        const data = snapshot.data() || {};
+        setMeta(data); ready("meta", snapshot.metadata.fromCache);
+        const nextOpenOnly = data.syncSchema === 1;
+        if (nextOpenOnly !== openOnly) {
+          stopJobs?.(); openOnly = nextOpenOnly; haveJobs = false; jobsFromServer = false;
+          const jobs = collection(connection.db, "trackerJobs");
+          stopJobs = onSnapshot(openOnly ? query(jobs, where("closed", "==", false)) : jobs,
+            { includeMetadataChanges: true }, snapshot => {
+              rows = snapshot.docs.map(d => ({ ...d.data(), id: d.id }) as Job);
+              haveJobs = true; jobsFromServer = !snapshot.metadata.fromCache; reconcileJobs();
+            }, failed);
+        }
       }, failed),
       onSnapshot(doc(connection.db, "refreshRequests", "current"), { includeMetadataChanges: true }, snapshot => {
         setRequested(snapshot.data()?.requestedAt || null); ready("request", snapshot.metadata.fromCache);
       }, failed),
     ];
-    return () => { disposed = true; stops.forEach(stop => stop()); };
+    return () => {
+      disposed = true; stops.forEach(stop => stop()); stopJobs?.();
+      closedStops.forEach(stop => stop());
+    };
   }, [connection, user, workspaceAttempt]);
   async function login() {
     if (!connection) return;
