@@ -575,9 +575,10 @@ def ashby(company, http, board):
         countries = []
         for address in [row.get("address", {})] + [
                 loc.get("address", {}) for loc in row.get("secondaryLocations", [])]:
-            country = address.get("postalAddress", {}).get("addressCountry")
+            postal = address.get("postalAddress") if address is not None else None
+            country = postal.get("addressCountry") if postal is not None else None
+            countries.append(country)
             if country:
-                countries.append(country)
                 locations.append(country)
         jobs.append(Job(company.name, identifier, row["title"], canonical(row["jobUrl"]),
                         "; ".join(locations), text(row.get("descriptionHtml", "")),

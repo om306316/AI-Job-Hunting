@@ -76,7 +76,7 @@ def ibm_keyword(company, http):
                 "query": query, "fields": ["keywords^1", "body^1", "url^2", "description^2",
                                               "h1s_content^2", "title^3", "field_text_01"]}}]}},
             "post_filter": {"term": {"field_keyword_05": "India"}},
-            "size": 30, "from": offset, "sort": [{"_score": "desc"}, {"pageviews": "desc"}],
+            "size": 30, "from": offset, "sort": [{"_id": "asc"}],
             "lang": "zz", "localeSelector": {}, "sm": {"query": query, "lang": "zz"},
             "_source": ["_id", "title", "url", "description", "language", "entitled",
                         "field_keyword_17", "field_keyword_08", "field_keyword_18", "field_keyword_19"],

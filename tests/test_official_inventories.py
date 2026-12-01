@@ -110,6 +110,8 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual([call.args[1]["from"] for call in http.json.call_args_list], [0, 30])
         self.assertTrue(all(call.args[1]["post_filter"] == {"term": {"field_keyword_05": "India"}}
                             for call in http.json.call_args_list))
+        self.assertTrue(all(call.args[1]["sort"] == [{"_id": "asc"}]
+                            for call in http.json.call_args_list))
         self.assertIn("not an exclusive Confluent inventory", http.discovery_errors[0])
 
     def test_ibm_rejects_repeated_ids_changed_totals_inexact_hits_and_failed_shards(self):

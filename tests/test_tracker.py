@@ -347,6 +347,14 @@ class SourceTests(unittest.TestCase):
             with self.assertRaises(SourceError):
                 live.allowed("https://wd2.myworkdaysite.com/recruiting/" + tenant + "/" + site)
 
+    def test_wells_fargo_accepts_its_published_case_correct_path_but_not_other_sites(self):
+        owner = next(c for c in COMPANIES if c.name == "Wells Fargo")
+        http = Http(owner)
+        http.allowed("https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs/job/India/R-123")
+        http.allowed("https://wd1.myworkdaysite.com/wday/cxs/wf/WellsFargoJobs/job/India/R-123")
+        with self.assertRaises(SourceError):
+            http.allowed("https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobsOther/job/R-123")
+
     def test_multiple_workday_boards_are_all_enumerated_without_summing_overlaps(self):
         owner = Company("Nike", "https://nike.wd1.myworkdayjobs.com/nke", "workday",
                         additional_urls=("https://nike.wd1.myworkdayjobs.com/nke2",))
@@ -539,6 +547,23 @@ class SourceTests(unittest.TestCase):
         self.assertIsNone(jobs[0].country)
         self.assertIn("India", jobs[0].location)
         self.assertTrue(evaluate(jobs[0], require_verified=False))
+
+    def test_ashby_nullable_addresses_preserve_locations_without_inventing_a_country(self):
+        for primary in (None, {"postalAddress": None},
+                        {"postalAddress": {"addressCountry": "United States"}}):
+            with self.subTest(primary=primary):
+                row = {"id": "123", "title": "Software Engineer II",
+                       "jobUrl": "https://jobs.ashbyhq.com/example/123",
+                       "employmentType": "FullTime", "descriptionHtml": "3 years of software experience",
+                       "location": "US-Remote", "address": primary,
+                       "secondaryLocations": [{"location": "Bengaluru, India", "address": None}]}
+                jobs, _ = ashby(self.company, FakeHttp(self.company, [{"jobs": [row]}]), "example")
+                self.assertEqual(len(jobs), 1)
+                self.assertIsNone(jobs[0].country)
+                self.assertTrue(evaluate(jobs[0], require_verified=False))
+                row["secondaryLocations"][0]["location"] = "Location unavailable"
+                jobs, _ = ashby(self.company, FakeHttp(self.company, [{"jobs": [row]}]), "example")
+                self.assertFalse(evaluate(jobs[0], require_verified=False))
 
     def test_parser_failure_is_distinct_from_portal_failure(self):
         unavailable = collect(self.company, http=FakeHttp(

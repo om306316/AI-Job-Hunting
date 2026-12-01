@@ -237,7 +237,7 @@ COMPANIES = (
     Company("Barclays", "https://barclays.wd3.myworkdayjobs.com/External_Career_Site_Barclays", "workday"),
     Company("HSBC", "https://portal.careers.hsbc.com/careers?location=India"),
     Company("Citi", "https://citi.wd5.myworkdayjobs.com/2", "workday"),
-    Company("Wells Fargo", "https://wd1.myworkdaysite.com/recruiting/wf/wellsfargojobs", "workday"),
+    Company("Wells Fargo", "https://wd1.myworkdaysite.com/recruiting/wf/WellsFargoJobs", "workday"),
     Company("BNP Paribas", "https://group.bnpparibas/en/careers/all-job-offers/india"),
     Company("Standard Chartered", "https://jobs.standardchartered.com/"),
     Company("Fidelity Investments", "https://wd1.myworkdaysite.com/recruiting/fmr/FidelityCareers", "workday"),

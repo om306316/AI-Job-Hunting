@@ -91,8 +91,12 @@ failed board makes the company incomplete rather than dropping the other
 board's results. Fidelity Investments and Wells Fargo use their exact tenant
 and site paths on the shared Workday host, with cross-tenant redirects denied.
 The IBM reader uses the observed India-filtered wildcard inventory with exact
-totals/shard checks; explicitly Confluent-branded roles remain with the separate
-Confluent reader. Samsung R&D stays on its Research portal because the broader
+totals/shard checks and stable search-document ID ordering: mutable relevance
+and page-view ordering can repeat records across pages. Explicitly
+Confluent-branded roles remain with the separate Confluent reader. Nullable
+Ashby location addresses remain unknown; they do not discard an entire board
+or establish a country for an address-less secondary location.
+Samsung R&D stays on its Research portal because the broader
 Samsung board has not been proven to be an R&D-only inventory. BMW's verified
 Technology Office page is US-scoped; it is not evidence of an India vacancy.
 
