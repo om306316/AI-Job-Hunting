@@ -490,8 +490,8 @@ failed morning refresh. GitHub schedules are best-effort and can be delayed or
 dropped; redundant cron entries improve resilience but are not an exact-time
 SLA or an independent scheduler. Only default `main` runs them. The owner has
 approved public visibility for this repository and its `tracker-state` branch,
-including historical tracker/notification state and existing logs/commit contact
-metadata. This does not make the Firebase workspace or application records public.
+including historical tracker/notification state, but not personal contact or
+resume information. This does not make the Firebase workspace or application records public.
 Never commit credentials, private configuration or application/referral records.
 
 Before installing dependencies or authenticating to Google, scheduled runs read
