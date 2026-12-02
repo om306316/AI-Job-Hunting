@@ -4,7 +4,7 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWit
 import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
-import { currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
+import { currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "./filters";
 import "./style.css";
 
 type Job = {
@@ -264,15 +264,17 @@ function App() {
   const directApplied = applied.filter(j => methodOf(applications[j.id]) !== "referral");
   const referralApplied = applied.filter(j => methodOf(applications[j.id]) !== "direct");
   const isNew = (j: Job) => j.foundOn === day && !j.baseline;
-  const matches = (j: Job) => `${j.title} ${j.company} ${j.location} ${j.skills.join(" ")}`.toLowerCase().includes(search.toLowerCase());
+  const searching = !!search.trim();
+  const matches = (j: Job) => matchesJobSearch(j, search);
   const filteredOpen = open.filter(j => matches(j) && matchesJobFilters(j, filters, day));
+  const tabApplications = tab === "applied" ? directApplied : referralApplied;
   const companies = [...new Set([...open.map(j => j.company), filters.company].filter(Boolean))].sort((a,b) => a.localeCompare(b));
   const locations = [...new Set([...open.flatMap(j => jobLocations(j.location)), filters.location].filter(Boolean))].sort((a,b) => a.localeCompare(b));
   const hasFilters = !!(filters.company || filters.location || filters.postedDays);
-  const filtered = !!search || (tab === "jobs" && hasFilters);
+  const filtered = searching || (tab === "jobs" && hasFilters);
   const sort = newestFirst;
   const sections: [string, Job[], string][] = tab !== "jobs"
-    ? [[tab === "applied" ? "Applied" : "Referral applied", (tab === "applied" ? directApplied : referralApplied).filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Both appears in each tab, with one shared application record."]]
+    ? [[tab === "applied" ? "Applied" : "Referral applied", tabApplications.filter(matches).sort((a,b) => (applications[b.id]?.appliedAt?.toMillis() || 0) - (applications[a.id]?.appliedAt?.toMillis() || 0)), "Both appears in each tab, with one shared application record."]]
     : [
       ["New openings for today", filteredOpen.filter(isNew).sort(sort), "Freshly discovered, never repeated below."],
       ["Strong fits", filteredOpen.filter(j => !isNew(j) && j.fit === "strong").sort(sort), "A small shortlist. Strong overlap with your core stack."],
@@ -315,7 +317,11 @@ function App() {
         <button aria-pressed={tab === "jobs"} className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
         <button aria-pressed={tab === "applied"} className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{directApplied.length}</span></button>
         <button aria-pressed={tab === "referral"} className={tab === "referral" ? "active" : ""} onClick={() => setTab("referral")}>Referral applied <span>{referralApplied.length}</span></button>
-      </nav><label className="search"><span>⌕</span><input ref={searchInput} aria-label="Search openings" placeholder="Role, company or technology" value={search} onChange={e => setSearch(e.target.value)}/><kbd>/</kbd></label></div>
+      </nav><div className="search-field" role="search"><label htmlFor="job-search">Search job ID or title</label>
+        <div className="search"><span aria-hidden="true">⌕</span><input id="job-search" ref={searchInput} type="search" autoComplete="off" spellCheck={false}
+          placeholder="e.g. J0326-2054 or Backend Engineer" title="Partial, case-insensitive match on job ID or title. Company, location and skills also match."
+          value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && search) { e.preventDefault(); setSearch(""); } }}/>
+          {search ? <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setSearch(""); searchInput.current?.focus(); }}>×</button> : <kbd aria-hidden="true">/</kbd>}</div></div></div>
       <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Remove listing hides a row from this workspace's Jobs view without marking the employer's opening closed or deleting your history. Undo is available after removal.</p>
       {tab === "jobs" && <>
         <div className="job-filters" role="group" aria-label="Filter jobs">
@@ -333,6 +339,7 @@ function App() {
         </div>
         <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>
       </>}
+      {tab !== "jobs" && searching && <div className="filter-summary"><span role="status">Showing {sections[0][1].length} of {tabApplications.length} applications</span></div>}
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
           {!rows.length ? <div className="empty"><span>✧</span><div><strong>{filtered ? "No matches in this section." : tab !== "jobs" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :

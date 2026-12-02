@@ -1,7 +1,7 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import path from "node:path";
-import { currentOpeningTitle } from "../src/filters";
+import { currentOpening } from "../src/filters";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
 const encode = (v: any): any => v === null ? {nullValue:null} : v instanceof Date ? {timestampValue:v.toISOString()} : typeof v === "boolean" ? {booleanValue:v} :
@@ -402,7 +402,7 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   for (const [id, job] of Object.entries(seed.jobs)) await put("trackerJobs",id,job as Record<string,unknown>);
   await put("trackerMeta","status",seed.meta);
   const entries = (Object.entries(seed.jobs) as [string, any][])
-    .filter(([,job]) => currentOpeningTitle(job.title));
+    .filter(([,job]) => currentOpening(job));
   const newJobs = entries.filter(([,j]) => !j.baseline && j.foundOn === seed.today);
   expect(newJobs.length).toBeGreaterThan(0);
   const [id, job] = newJobs[0];
@@ -568,7 +568,7 @@ test("company, individual location and posted filters combine with search and re
     await company.selectOption("Example fixture");
     await location.selectOption("Hyderabad, India");
     await posted.selectOption("1");
-    await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
+    await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("C#");
     await expect(page.locator(".job-row")).toHaveCount(3);
     for (const title of ["New openings for today","Strong fits","Other openings aligning"]) {
       await expect(page.getByRole("table",{name:title}).locator(".job-row")).toHaveCount(1);
@@ -596,10 +596,101 @@ test("company, individual location and posted filters combine with search and re
     await expect(company).toHaveValue("");
     await expect(location).toHaveValue("");
     await expect(posted).toHaveValue("0");
-    await expect(page.getByRole("textbox",{name:"Search openings"})).toHaveValue("");
+    await expect(page.getByRole("searchbox",{name:"Search job ID or title"})).toHaveValue("");
     await expect(page.locator(".job-row")).toHaveCount(8);
     await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(1);
     await expect(page.getByRole("button",{name:"Reset filters",exact:true})).toBeDisabled();
+});
+
+test("job ID and title search combines with filters, clears and stays read-only on desktop and mobile", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const fixture = {
+    company:"Synthetic search co",location:"Hyderabad, India",applyUrl:"https://example.com/fixture",experience:"3 years",
+    arrangement:"Unavailable",posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"aligned",fitReasons:[],fitScore:40,
+    skills:[],closed:false,description:"Synthetic search fixture, not a real opening.",
+  };
+  await put("trackerJobs","hyphen",{...fixture,jobId:"J0326-2054",title:"Software  Engineer II – Backend Platform"});
+  await put("trackerJobs","numeric",{...fixture,jobId:"200694895-1052",title:"Full Stack Engineer",company:"Other search co",location:"Bengaluru, India"});
+  await put("trackerJobs","punct",{...fixture,jobId:"R-77.1/AB",title:"Platform Engineer",location:"Pune, India"});
+  await put("trackerJobs","applied-search",{...fixture,jobId:"APP-42",title:"Backend Developer"});
+  await put("applications","applied-search",{applied:true,method:"direct",appliedAt:new Date("2025-01-01T00:00:00Z")});
+  const original = await application("applied-search");
+  await put("trackerMeta","status",{syncSchema:1,lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.locator(".job-row")).toHaveCount(3);
+  const search = page.getByRole("searchbox",{name:"Search job ID or title"});
+  const company = page.getByRole("combobox",{name:"Company",exact:true});
+  const ids = () => page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")).sort());
+  await expect(page.getByText("Search job ID or title",{exact:true})).toBeVisible();
+  await page.evaluate(()=>(document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("/");
+  await expect(search).toBeFocused();
+  for (const [query,expected] of [
+    ["  j0326-2054  ",["J0326-2054"]], ["#200694895-1052",["200694895-1052"]], ["r-77.1/ab",["R-77.1/AB"]],
+    ["R 77 1 AB",["R-77.1/AB"]], ["0326 2054",["J0326-2054"]], ["BACKEND platform",["J0326-2054"]],
+    ["software engineer ii - backend",["J0326-2054"]], [" PLATFORM ",["J0326-2054","R-77.1/AB"]], ["   ",["200694895-1052","J0326-2054","R-77.1/AB"]],
+  ] as const) {
+    await search.fill(query);
+    await expect.poll(ids, {message:query}).toEqual([...expected].sort());
+  }
+  await search.fill("platform");
+  await expect(page.getByText("Showing 2 of 3 openings")).toBeVisible();
+  await company.selectOption("Other search co");
+  await expect(page.locator(".job-row")).toHaveCount(0);
+  await expect(page.getByText("Showing 0 of 3 openings")).toBeVisible();
+  await expect(page.getByText("No matches in this section.").first()).toBeVisible();
+  await company.selectOption("Synthetic search co");
+  await search.fill("no-such-job-id");
+  await expect(page.locator(".job-row")).toHaveCount(0);
+  await page.getByRole("button",{name:"Clear search",exact:true}).click();
+  await expect(search).toHaveValue("");
+  await expect(search).toBeFocused();
+  await expect(company).toHaveValue("Synthetic search co");
+  await expect.poll(ids).toEqual(["J0326-2054","R-77.1/AB"]);
+  await expect(page.getByText("Showing 2 of 3 openings")).toBeVisible();
+  await search.fill("J0326");
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(page.locator(".job-row")).toHaveCount(2);
+  await page.getByRole("button",{name:/^Applied 1/}).click();
+  await search.fill("app-42");
+  await expect.poll(ids).toEqual(["APP-42"]);
+  await expect(page.getByText("Showing 1 of 1 applications")).toBeVisible();
+  await search.fill("backend platform");
+  await expect(page.locator(".job-row")).toHaveCount(0);
+  await expect(page.getByText("Showing 0 of 1 applications")).toBeVisible();
+  await page.getByRole("button",{name:"Clear search",exact:true}).click();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await page.getByRole("button",{name:/^Jobs 3/}).click();
+  await expect(company).toHaveValue("Synthetic search co");
+  await expect(page.locator(".job-row")).toHaveCount(2);
+  await search.fill("j0326-2054");
+  await expect.poll(ids).toEqual(["J0326-2054"]);
+  const screenshots = path.resolve("..",".tracker","screenshots");
+  mkdirSync(screenshots,{recursive:true});
+  await page.screenshot({path:path.join(screenshots,"search-desktop.png"),animations:"disabled",fullPage:true});
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await search.scrollIntoViewIfNeeded();
+  await expect(search).toBeVisible();
+  const clear = page.getByRole("button",{name:"Clear search",exact:true});
+  const bounds = await clear.boundingBox();
+  if (!bounds) throw new Error("Clear search button has no layout bounds");
+  expect(bounds.width).toBeGreaterThanOrEqual(32);
+  expect(bounds.height).toBeGreaterThanOrEqual(32);
+  await search.fill(" FULL stack ");
+  await expect(page.locator(".job-row")).toHaveCount(0);
+  await company.selectOption("");
+  await expect.poll(ids).toEqual(["200694895-1052"]);
+  await page.screenshot({path:path.join(screenshots,"search-mobile.png"),animations:"disabled"});
+  await clear.click();
+  await expect(page.locator(".job-row")).toHaveCount(3);
+  expect(await application("applied-search")).toEqual(original);
 });
 
 test("approved viewer can search and filter but has no editing or refresh controls", async ({page}) => {
@@ -629,7 +720,9 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await expect(page.getByRole("button",{name:/Refresh openings/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Remove listing",exact:true})).toHaveCount(0);
   await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
-  await page.getByRole("textbox",{name:"Search openings"}).fill("C#");
+  await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("  VIEWER-fixture ");
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("C#");
   await expect(page.locator(".job-row")).toHaveCount(1);
   await expect(page.locator(".viewer-status")).toHaveText("Not applied");
   await expect(page.getByRole("link",{name:"Apply on official site ↗"})).toBeVisible();

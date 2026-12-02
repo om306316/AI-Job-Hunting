@@ -886,6 +886,13 @@ unknown posting dates remain visible with no time filter; discovery dates are
 never substituted by this filter. Reset filters
 also clears search. The controls stack on mobile and support the keyboard;
 Both application tabs retain search and newest-first application-time ordering.
+The **Search job ID or title** field (shortcut `/`) matches partial job IDs and
+displayed title headings case-insensitively after trimming and collapsing
+whitespace. A displayed `#` prefix is optional, and queries containing digits
+also match IDs regardless of separators (`J0326 2054` finds `J0326-2054`).
+Company, location and skills still match. Clear search (×) or Escape restores
+the tab while keeping Company, Location and Posted selections. Search only filters
+the view and is available to read-only viewers.
 
 On desktop, posted and discovered dates use a compact column so Apply / Track
 has room for the actions. **Apply on official site** and the owner-only

@@ -1,6 +1,19 @@
 import { test, expect } from "@playwright/test";
 import { newestFirst, officialDate, openingDate } from "../src/dates";
-import { currentOpening, currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters } from "../src/filters";
+import { currentOpening, currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters, matchesJobSearch } from "../src/filters";
+
+test("search matches job IDs and displayed titles partially, case-insensitively and after trimming", () => {
+  const job = { jobId: "J0326-2054", title: "Software  Engineer II – Backend Platform", company: "Example", location: "Hyderabad, India", skills: ["C#"] };
+  for (const query of ["J0326-2054", "j0326-2054", "  0326-20  ", "#J0326-2054", "# j0326", "J0326 2054", "j03262054",
+    "software engineer ii", "  ENGINEER ii - BACKEND ", "Software Engineer II – Backend Platform ↗", "c#", "example hyderabad"]) {
+    expect(matchesJobSearch(job, query), query).toBe(true);
+  }
+  for (const query of ["J0326-2055", "SDE II", "frontend", "staff engineer"]) expect(matchesJobSearch(job, query), query).toBe(false);
+  for (const query of ["", "   ", "\t\n"]) expect(matchesJobSearch(job, query)).toBe(true);
+  expect(matchesJobSearch({ jobId: "200694895-1052", title: "Engineer" }, "1052")).toBe(true);
+  expect(matchesJobSearch({ jobId: "R-77.1/AB", title: "Engineer" }, "r-77.1/ab")).toBe(true);
+  expect(matchesJobSearch({ jobId: "REC-100", title: "Software Engineer", skills: [] }, "C#")).toBe(false);
+});
 
 test("removed companies stay out of current openings even before backend flags arrive", () => {
   const job = { title: "Software Engineer II", company: "Microsoft" };
