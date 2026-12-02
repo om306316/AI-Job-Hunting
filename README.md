@@ -6,8 +6,10 @@ library are sufficient for discovery; no hosted service, API key, LLM or
 dependency installation is required. Automatic mail additionally requires the
 configured local Outlook account described below.
 
-**All 265 employer source entries are checked on every run, covering every name
-in the supplied 249-name roster and preserving the previous 75 sources.
+**All 264 active employer source entries are checked on every run, covering 248
+active names from the original 249-name roster and 74 of the previous 75 sources.
+Microsoft was removed from monitoring at the user's request; its discovery and
+application/referral/rejection history is retained, not marked closed.
 Complete source support is not
 yet available for every company. Incomplete/failed coverage is never reported as
 "no openings."** The `daily` command can send through locally configured Outlook;
@@ -47,14 +49,9 @@ reads. For example, the safe live validation used:
 python -m job_tracker run --workers 8 --timeout 15 --max-pages 8
 ```
 
-Every run dispatches all 265 source entries, even when one portal fails.
+Every run dispatches all 264 active source entries, even when one portal fails.
 Retries apply to transient HTTP/network failures, not access restrictions.
 Eightfold reads are paced across companies, not independently per worker.
-Microsoft uses deduplicated India keyword queries (software titles and the
-technology signals in `job_tracker\profile.py`) rather than the entire inventory.
-Pagination is checked for each query; `scope: targeted_keyword_queries` is not
-full-inventory coverage. A rate limit stops the remaining queries, rather than
-trying alternate keywords to evade throttling.
 `Retry-After` is honored; a requested wait beyond the bounded retry budget is
 recorded for the next run instead of retrying early.
 
@@ -63,7 +60,7 @@ recorded for the next run instead of retrying early.
 `job_tracker\companies.py` contains the reconciled registry and
 `COMPANY_ALIASES` name-to-source mappings. The independent
 `tests\employer_roster.json` fixture checks every supplied name and all previous
-sources. Source pages are discovery seeds, not a claim that a complete reader
+active sources. Source pages are discovery seeds, not a claim that a complete reader
 exists. The source catalog in `docs\employer-sources.json` records discovery
 boundaries; current `latest-coverage.json` results, not discovery HTTP success,
 determine whether each run was complete, incomplete or failed.
@@ -78,6 +75,12 @@ confirmed/review matching, technology-fit ranking and new digests. Software
 engineering roles on a data platform remain eligible when otherwise in scope;
 mentions of data engineers in a software role's description do not exclude it.
 Previously recorded applications and discovery/notification history are retained.
+
+Microsoft is excluded from new collection, active coverage, current openings and
+future digests, including when old state is restored. Existing pending digests
+containing Microsoft must be refreshed before delivery/export; accepted or
+uncertain notifications are never made eligible for resend. Site records are
+retained with `monitoringRemoved` rather than claiming the employer closed them.
 
 Expedia Group, Walmart and Broadcom reuse the existing Expedia, Walmart Global
 Tech and VMware / Broadcom inventories. Dream Sports uses the already shared
@@ -195,7 +198,7 @@ complete application verification.
 
 The full-refresh timeout is now **90 minutes**, not a change in cadence or a
 target runtime. The measured 75-source cloud job took 762 seconds; a simple
-265/75 scaling is about 45 minutes before added large-inventory and network
+264/75 scaling for the now-active roster is about 45 minutes before added large-inventory and network
 variance. The higher ceiling prevents the old 25-minute limit from silently
 cutting off the expanded roster. Eight workers, request/page bounds, shared
 Workday/Eightfold pacing, the two daily cron entries, receipt-based duplicate
@@ -278,8 +281,8 @@ The portal repair identified these current, live-read official contracts:
   BrowserStack. The registry contains the exact employer tenant and board.
   Salesforce's own published careers JSON supplies its Workday application
   URLs; BrowserStack and Expedia publish their Workday links.
-* **Eightfold:** Microsoft's `apply.careers.microsoft.com`, Qualcomm's
-  `careers.qualcomm.com` and PayPal's `paypal.eightfold.ai`. The public frontend
+* **Eightfold:** Qualcomm's `careers.qualcomm.com` and PayPal's
+  `paypal.eightfold.ai`. Microsoft is no longer monitored. The public frontend
   publishes the employer-domain configuration and search/detail API contract.
 * **Lever:** Meesho and CRED. **Ashby:** Snowflake and Tekion.
   **Harness:** its official jobs-page bundle publishes the `harnessinc`
@@ -287,7 +290,10 @@ The portal repair identified these current, live-read official contracts:
   public jobs bundle publishes the `SWIGGY` SmartRecruiters inventory.
 * **Apple:** India-filtered server hydration JSON, actual detail links and
   complete count-checked pagination. Requisition IDs retain location suffixes;
-  weekly hours alone do not establish full-time employment.
+  exact native detail records supply descriptions and separate mandatory from
+  preferred qualifications. `Standard`, job family and weekly hours do not
+  establish full-time employment. Otherwise-relevant roles missing that field
+  make coverage incomplete, rather than a misleading verified zero.
 * **Atlassian:** all server-rendered detail links must match the published
   listing count. Role-specific location text is read from the detail heading;
   visitor-country cookies/configuration are never job location evidence.
@@ -708,9 +714,9 @@ permission denials are not retried. Exhausted authentication failures remain
 visible failures, with collected history still persisted for the next run.
 Structured results include per-company elapsed seconds, HTTP attempts and
 explicit throttle/retry wait seconds (`latest-profile.json` locally). These do
-not include connection/response time in the wait counter. Microsoft keyword
-queries share their verified Eightfold bootstrap configuration within one run;
-every inventory page and required job/application verification remains fresh.
+not include connection/response time in the wait counter. Eightfold inventories
+use their verified employer bootstrap configuration; every inventory page and
+required job/application verification remains fresh.
 Workers, page limits, pacing and eligibility are unchanged.
 
 The site's cloud Refresh control opens the GitHub Actions page.

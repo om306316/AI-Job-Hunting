@@ -10,12 +10,6 @@
       ]
     },
     {
-      "requested": "Microsoft",
-      "sources": [
-        "Microsoft"
-      ]
-    },
-    {
       "requested": "Amazon",
       "sources": [
         "Amazon"
@@ -1514,16 +1508,6 @@
       "known_scope_or_blockers": []
     },
     {
-      "company": "Microsoft",
-      "career_url": "https://apply.careers.microsoft.com/careers",
-      "reader": "eightfold",
-      "board": "microsoft.com",
-      "additional_urls": [],
-      "discovery_reference": "https://apply.careers.microsoft.com/careers",
-      "discovery_status": "preserved_existing_source",
-      "known_scope_or_blockers": []
-    },
-    {
       "company": "Google",
       "career_url": "https://www.google.com/about/careers/applications/jobs/results/?location=India",
       "reader": "google",
@@ -1541,7 +1525,9 @@
       "additional_urls": [],
       "discovery_reference": "https://www.metacareers.com/jobs/",
       "discovery_status": "preserved_existing_source",
-      "known_scope_or_blockers": []
+      "known_scope_or_blockers": [
+        "Public India-filtered browser search independently checked on 2026-12-02; automated inventory enumeration remains incomplete."
+      ]
     },
     {
       "company": "Apple",
@@ -1551,7 +1537,9 @@
       "additional_urls": [],
       "discovery_reference": "https://jobs.apple.com/en-in/search?location=india-INDC",
       "discovery_status": "preserved_existing_source",
-      "known_scope_or_blockers": []
+      "known_scope_or_blockers": [
+        "Native detail identity and required qualifications are checked; Standard and weekly hours do not establish full-time employment, and unresolved relevant roles make coverage incomplete."
+      ]
     },
     {
       "company": "Netflix",

@@ -7,6 +7,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
+from .companies import REMOVED_COMPANIES
 from .digest import description, rank, render
 from .models import Job, canonical, now
 from .store import StateError
@@ -56,6 +57,8 @@ def prepare(store, pending, config):
            WHERE o.digest_id=? AND j.eligible=1 AND j.notification_status='pending'""", (identifier,))]
     if not jobs or len(jobs) != payload["job_count"]:
         raise StateError("Pending digest membership changed; refresh sources before delivery")
+    if any(job.company in REMOVED_COMPANIES for job in jobs):
+        raise StateError("Pending digest contains a removed company; refresh before delivery")
     jobs.sort(key=rank)
     payload = render(jobs)
     date = datetime.strptime(payload["date"], "%Y-%m-%d").strftime("%d %b %Y")

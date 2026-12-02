@@ -2,6 +2,7 @@ import html
 import re
 from datetime import datetime, timedelta, timezone
 
+from .companies import REMOVED_COMPANIES
 from .models import canonical, data_engineering_title
 from .profile import classify
 
@@ -27,7 +28,8 @@ def description(job):
 
 
 def render(jobs, date=None):
-    jobs = [job for job in jobs if not data_engineering_title(job.title)]
+    jobs = [job for job in jobs if job.company not in REMOVED_COMPANIES
+            and not data_engineering_title(job.title)]
     if not jobs:
         return None
     jobs = sorted(jobs, key=rank)

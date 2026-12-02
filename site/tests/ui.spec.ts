@@ -22,6 +22,41 @@ function statusButton(page: Page, id: string, method: string) {
   return page.getByRole("group",{name:`Application status for ${id}`,exact:true})
     .getByRole("button",{name:labels[method],exact:true});
 }
+test("Microsoft removal hides current jobs while preserving applied and referral history", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const fixture = {
+    company:"Microsoft",title:"Software Engineer II",location:"India",
+    applyUrl:"https://example.com/fixture",experience:"3 years",arrangement:"Unavailable",
+    posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"aligned",fitReasons:[],fitScore:40,
+    skills:[],closed:false,description:"Synthetic removal fixture, not a real opening.",
+  };
+  await put("trackerJobs","retired-open",{...fixture,jobId:"retired-open"});
+  await put("trackerJobs","retired-history",{...fixture,jobId:"retired-history",monitoringRemoved:true});
+  await put("trackerJobs","active",{...fixture,jobId:"active",company:"Synthetic active company"});
+  await put("applications","retired-history",{
+    applied:true,method:"both",appliedAt:new Date("2025-01-01T00:00:00Z"),
+    rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z"),
+  });
+  const original = await application("retired-history");
+  await put("trackerMeta","status",{syncSchema:1,lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  await expect(page.locator('[data-job-id="active"]')).toBeVisible();
+  await expect(page.locator(".job-row")).toHaveCount(1);
+  await expect(page.locator('select option[value="Microsoft"]')).toHaveCount(0);
+  for (const name of [/^Applied 1/,/^Referral applied 1/]) {
+    await page.getByRole("button",{name}).click();
+    await expect(page.locator('[data-job-id="retired-history"]')).toBeVisible();
+    await expect(page.locator('[data-job-id="retired-history"] .closed')).toHaveCount(0);
+  }
+  await page.reload();
+  await expect(page.locator('[data-job-id="active"]')).toBeVisible();
+  await expect(page.locator('[data-job-id="retired-open"]')).toHaveCount(0);
+  expect(await application("retired-history")).toEqual(original);
+});
 test("open-only loading preserves closed direct/referral history and same-ID reopening", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
   await put("privateConfig","owner",{email:"owner@example.com"});

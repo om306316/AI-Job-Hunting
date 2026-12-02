@@ -1,7 +1,6 @@
 {
   "requested": [
     "Google",
-    "Microsoft",
     "Amazon",
     "Meta",
     "Apple",
@@ -252,7 +251,6 @@
   ],
   "previous": [
     "Amazon",
-    "Microsoft",
     "Google",
     "Meta",
     "Apple",

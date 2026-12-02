@@ -5,6 +5,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .companies import REMOVED_COMPANIES
 from .digest import render
 from .eligibility import evaluate
 from .models import Coverage, Job, data_engineering_title, now
@@ -114,6 +115,7 @@ class Store:
         return identifier
 
     def save_run(self, identifier, coverages, _reclassification=False):
+        coverages = [coverage for coverage in coverages if coverage.company not in REMOVED_COMPANIES]
         timestamp = now()
         if _reclassification:
             row = self.db.execute("SELECT finished FROM runs WHERE id=?", (identifier,)).fetchone()
@@ -205,6 +207,8 @@ class Store:
             raise StateError("A finished source snapshot is required")
         coverages = []
         for row in self.db.execute("SELECT * FROM coverage WHERE run_id=?", (run["id"],)):
+            if row["company"] in REMOVED_COMPANIES:
+                continue
             jobs = [Job(**json.loads(item["data"])) for item in self.db.execute(
                 "SELECT data FROM jobs WHERE company=? AND last_checked=? AND active=1",
                 (row["company"], run["finished"]))]
@@ -236,7 +240,15 @@ class Store:
 
     def pending(self):
         row = self.db.execute("SELECT * FROM outbox WHERE status='pending' ORDER BY created DESC LIMIT 1").fetchone()
+        if row:
+            self._check_monitored_members(row["id"])
         return dict(row) if row else None
+
+    def _check_monitored_members(self, identifier):
+        members = self.db.execute(
+            "SELECT company FROM outbox_jobs WHERE digest_id=?", (identifier,))
+        if any(row["company"] in REMOVED_COMPANIES for row in members):
+            raise StateError("Pending digest contains a removed company; refresh before delivery or export")
 
     def needs_review(self):
         latest = self.db.execute("SELECT id FROM runs ORDER BY started DESC LIMIT 1").fetchone()
@@ -246,6 +258,7 @@ class Store:
                                   WHERE r.id=? AND j.active=1""", (latest["id"],))
         return [data for data in (json.loads(row["data"]) for row in rows)
                 if data.get("verified") and data.get("tier") == "needs_review"
+                and data["company"] not in REMOVED_COMPANIES
                 and not data_engineering_title(data["title"])]
 
     def claim(self, identifier):
@@ -253,6 +266,7 @@ class Store:
             row = self.db.execute("SELECT * FROM outbox WHERE id=?", (identifier,)).fetchone()
             if not row or row["status"] != "pending":
                 raise StateError("Only a pending digest can be claimed")
+            self._check_monitored_members(identifier)
             members = self.db.execute("""SELECT j.data FROM jobs j JOIN outbox_jobs o
                                         ON j.company=o.company AND j.job_id=o.job_id
                                         WHERE o.digest_id=?""", (identifier,))
@@ -281,6 +295,8 @@ class Store:
         coverage = []
         if latest:
             for row in self.db.execute("SELECT * FROM coverage WHERE run_id=? ORDER BY company", (latest["id"],)):
+                if row["company"] in REMOVED_COMPANIES:
+                    continue
                 item = dict(row)
                 item["errors"] = json.loads(item["errors"])
                 coverage.append(item)

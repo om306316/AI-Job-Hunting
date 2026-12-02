@@ -1,6 +1,13 @@
 import { test, expect } from "@playwright/test";
 import { newestFirst, officialDate, openingDate } from "../src/dates";
-import { currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters } from "../src/filters";
+import { currentOpening, currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters } from "../src/filters";
+
+test("removed companies stay out of current openings even before backend flags arrive", () => {
+  const job = { title: "Software Engineer II", company: "Microsoft" };
+  expect(currentOpening(job)).toBe(false);
+  expect(currentOpening({ ...job, company: "Apple" })).toBe(true);
+  expect(currentOpening({ ...job, company: "Apple", monitoringRemoved: true })).toBe(false);
+});
 
 test("current openings exclude data-engineering titles but not software data-platform roles", () => {
   for (const title of ["Data Engineer", "Senior Data Engineer", "Data-Engineer II", "Software Engineer, Data Engineering"]) {

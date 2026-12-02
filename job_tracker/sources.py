@@ -14,7 +14,6 @@ from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsp
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .eligibility import OTHER_LEVEL, evaluate, potential_role, without_preferred
-from .profile import SEARCH_TERMS
 from .models import Company, Coverage, Job, canonical, text
 
 
@@ -839,29 +838,6 @@ def eightfold(company, http, query=""):
     return jobs, base + "/api/pcsx/search"
 
 
-def microsoft_queries(company, http):
-    jobs, identifiers, observed = [], set(), set()
-    metadata = {}
-    http.position_cache = {}
-    for query in SEARCH_TERMS:
-        try:
-            rows, source = eightfold(company, http, query)
-        except SourceError:
-            http.partial_metadata = dict(metadata, **getattr(http, "partial_metadata", {}))
-            http.partial_jobs = jobs + [j for j in getattr(http, "partial_jobs", [])
-                                        if j.job_id not in identifiers]
-            http.seen_count = len(observed | getattr(http, "query_seen", set()))
-            raise
-        observed.update(getattr(http, "query_seen", set()))
-        metadata.update(getattr(http, "partial_metadata", {}))
-        for job in rows:
-            if job.job_id not in identifiers:
-                identifiers.add(job.job_id)
-                jobs.append(job)
-    http.enumerated = len(observed)
-    return jobs, source
-
-
 def enrich_employment(job, http):
     final, raw = application_page(job, http)
     http.allowed(final)
@@ -899,6 +875,52 @@ def embedded_json(raw, page):
             yield json.loads(encoded)
         except (json.JSONDecodeError, TypeError):
             continue
+
+
+def apple_detail(job, http, cached_page=None):
+    final, raw = cached_page if cached_page is not None else http.get(job.url)
+    http.allowed(final)
+    parts = urlsplit(canonical(final))
+    expected_path = r"/[a-z]{2}-[a-z]{2}/details/" + re.escape(job.job_id) + r"/[^/]+"
+    if parts.hostname != "jobs.apple.com" or not re.fullmatch(expected_path, parts.path):
+        raise SourceError("Apple detail redirected away from its exact requisition",
+                          "application_verification_error")
+    page = Page(raw)
+    matches = [obj["jobDetails"]["jobsData"]
+               for data in embedded_json(raw, page) for obj in json_objects(data)
+               if isinstance(obj.get("jobDetails"), dict)
+               and isinstance(obj["jobDetails"].get("jobsData"), dict)]
+    if len(matches) != 1:
+        raise SourceError("Apple native detail metadata unavailable", "source_metadata_unavailable")
+    detail = matches[0]
+    if (job.job_id not in (detail.get("jobNumber"), detail.get("reqId"))
+            or text(detail.get("postingTitle", "")) != job.title):
+        raise SourceError("Apple native detail requisition/title mismatch",
+                          "application_verification_error")
+    fields = ("jobSummary", "description", "responsibilities", "minimumQualifications",
+              "preferredQualifications", "employmentType")
+    if any(detail.get(key) is not None and not isinstance(detail[key], str) for key in fields):
+        raise SourceError("Apple native role metadata malformed", "source_metadata_unavailable")
+    mandatory = detail.get("minimumQualifications")
+    job.required_qualifications = text(mandatory) if mandatory else None
+    job.description = " ".join(text(detail.get(key) or "") for key in fields[:4])
+    if detail.get("preferredQualifications"):
+        job.description += " Preferred qualifications: " + text(detail["preferredQualifications"])
+    # "Standard", job family and weekly hours do not establish full-time employment.
+    job.employment = detail.get("employmentType")
+    locations = detail.get("locations")
+    selected = detail.get("selectedLocation")
+    if isinstance(selected, dict):
+        locations = [selected]
+    if not isinstance(locations, list) or not locations or any(
+            not isinstance(location, dict) for location in locations):
+        raise SourceError("Apple detail locations unavailable", "source_metadata_unavailable")
+    countries = {location.get("countryID", "").removeprefix("iso-country-")
+                 for location in locations}
+    job.country = next(iter(countries)) if len(countries) == 1 else None
+    job.location = "; ".join(", ".join(str(location[key]) for key in ("name", "countryName")
+                                      if location.get(key)) for location in locations)
+    return final, raw
 
 
 def apple(company, http):
@@ -942,7 +964,8 @@ def apple(company, http):
                             "; ".join(loc.get("name", "") for loc in locations),
                             text(row.get("jobSummary", "")), employment=row.get("employmentType"),
                             posted=row.get("postDateInGMT") or row.get("postingDate"),
-                            country=countries[0] if countries and len(set(countries)) == 1 else None))
+                            country=countries[0] if countries and len(set(countries)) == 1 else None,
+                            source_kind="apple"))
         offset += 1
         if offset > 100 or total > 20000:
             raise SourceError("Apple pagination safety limit reached")
@@ -1461,9 +1484,7 @@ def oracle(company, http):
 def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
     http = http or Http(company, timeout)
     coverage = Coverage(company.name, "failed", company.career_url)
-    if company.name == "Microsoft":
-        coverage.scope = "targeted_keyword_queries"
-    elif company.kind == "ibm_keyword":
+    if company.kind == "ibm_keyword":
         coverage.scope = "employer_published_keyword_query"
     elif company.additional_urls:
         coverage.scope = "multiple_verified_inventories"
@@ -1498,7 +1519,7 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             jobs, source = workday(company, http, company.career_url)
             complete, errors = True, []
         elif company.kind == "eightfold":
-            jobs, source = microsoft_queries(company, http) if company.name == "Microsoft" else eightfold(company, http)
+            jobs, source = eightfold(company, http)
             complete, errors = True, []
         elif company.kind == "eightfold_apply":
             from .eightfold_apply import collect_inventory
@@ -1590,11 +1611,18 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             # Screen first, but never admit without a fresh live application check.
             try:
                 cached_page = getattr(http, "application_cache", {}).get(job.job_id)
+                if job.source_kind == "apple" and potential_role(job.title):
+                    cached_page = apple_detail(job, http, cached_page)
                 candidate = admissible(job)
-                if not candidate and job.rejection == "Full-time employment unavailable" and not job.employment:
+                if (not candidate and job.rejection == "Full-time employment unavailable"
+                        and not job.employment and job.source_kind != "apple"):
                     cached_page = enrich_employment(job, http)
                     candidate = admissible(job)
                 if not candidate:
+                    if job.source_kind == "apple" and job.rejection == "Full-time employment unavailable":
+                        coverage.errors.append("Apple full-time employment unavailable: " + job.url)
+                        coverage.failure_kind = "source_metadata_unavailable"
+                        complete = False
                     continue
                 job.verified = verify(job, http, cached_page)
                 if not job.verified:

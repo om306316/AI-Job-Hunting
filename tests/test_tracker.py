@@ -8,13 +8,13 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 from job_tracker.__main__ import connector_payload, export_pending, main
-from job_tracker.companies import COMPANIES, COMPANY_ALIASES
+from job_tracker.companies import COMPANIES, COMPANY_ALIASES, REMOVED_COMPANIES
 from job_tracker.digest import render
 from job_tracker.eligibility import evaluate
 from job_tracker.models import Company, Coverage, Job, canonical, text
 from job_tracker.sources import (
     Http, SourceError, amazon, apple, ashby, atlassian, collect, eightfold, lever, smartrecruiters,
-    structured_job, verify, workday, microsoft_queries, google, oracle, sharechat, talentbrew,
+    structured_job, verify, workday, google, oracle, sharechat, talentbrew,
 )
 from job_tracker.store import StateError, Store, run_lock
 
@@ -51,6 +51,9 @@ class RegistryTests(unittest.TestCase):
         self.assertNotEqual(registered["Booking.com"].career_url,
                             registered["Booking Holdings"].career_url)
         self.assertNotEqual(registered["IBM"].kind, registered["Confluent"].kind)
+        self.assertTrue(REMOVED_COMPANIES.isdisjoint(registered))
+        self.assertNotIn("Microsoft", roster["requested"])
+        self.assertNotIn("Microsoft", roster["previous"])
 
 
 class EligibilityTests(unittest.TestCase):
@@ -490,27 +493,6 @@ class SourceTests(unittest.TestCase):
         with self.assertRaisesRegex(SourceError, "count mismatch"):
             eightfold(company, FakeHttp(company, [page(rows[:1]), page(rows[:2])], config))
 
-    def test_microsoft_keyword_union_stops_on_rate_limit(self):
-        company = replace(self.company, name="Microsoft", kind="eightfold", board="example.com")
-        row = {"id": 555, "displayJobId": "123", "name": "Software Engineer II"}
-        detail = dict(row, publicUrl="https://example.com/careers/job/555",
-                      jobDescription=job().description, locations=["India"],
-                      efcustomTextEmploymentType=["Full-Time"])
-        page = '<script>window._EF_GROUP_ID = "example.com";</script>'
-        search = {"data": {"count": 1, "sortBy": "timestamp", "positions": [row]}}
-        with patch("job_tracker.sources.SEARCH_TERMS", ("C#", ".NET")):
-            http = FakeHttp(company, [search, {"data": detail}, search], page)
-            jobs, _ = microsoft_queries(company, http)
-            self.assertEqual(len(jobs), 1)
-            self.assertEqual(http.enumerated, 1)
-            self.assertIn("query=C%23", http.calls[1][0])
-            self.assertEqual(sum(url == company.career_url for url, _ in http.calls), 1)
-            self.assertEqual(sum("/search?" in url for url, _ in http.calls), 2)
-            limited = collect(company, http=FakeHttp(
-                company, [SourceError("HTTP 429", "source_rate_limited")], page))
-            self.assertEqual(limited.scope, "targeted_keyword_queries")
-            self.assertEqual(limited.failure_kind, "source_rate_limited")
-
     def test_employment_enrichment_and_verified_review_candidate(self):
         row = {"id": 123, "title": "Senior Software Engineer", "company_name": "Example",
                "absolute_url": "https://example.com/jobs/123", "location": {"name": "India"},
@@ -887,6 +869,51 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(jobs[0].job_id, "123-0321")
         self.assertIn("/details/123-0321/", jobs[0].url)
 
+    def test_apple_native_detail_qualifications_and_unknown_employment(self):
+        company = Company("Apple", "https://jobs.apple.com/en-in/search?location=india-INDC", "apple")
+        identifier = "200123456-0321"
+        row = {"id": identifier, "reqId": identifier, "positionId": "200123456",
+               "postingTitle": "Software Engineer II",
+               "jobSummary": "Build backend services.", "standardWeeklyHours": 40,
+               "locations": [{"name": "Bengaluru", "countryID": "iso-country-IND",
+                              "countryName": "India"}]}
+        def encoded(data):
+            return "<script>window.state=JSON.parse(" + json.dumps(json.dumps(data)) + ");</script>"
+        listing = encoded({"search": {"totalRecords": 1, "searchResults": [row]}}) + \
+            '<a href="/en-in/details/' + identifier + '/software-engineer-ii">Role</a>'
+        detail = {**row, "jobNumber": identifier, "reqId": "PIPE-200123456",
+                  "description": "Design and implement scalable backend APIs.",
+                  "minimumQualifications": "3 - 8years of software engineering experience.",
+                  "preferredQualifications": "10 years of software engineering experience.",
+                  "employmentType": "Standard", "jobType": "CORPORATE",
+                  "highJobTitle": "Software Engineering Applications ICT3"}
+        cases = [
+            ({}, "incomplete", 0, "Full-time employment unavailable"),
+            ({"employmentType": "Full-time"}, "complete", 1, None),
+            ({"minimumQualifications": "6+ years of software engineering experience."},
+             "complete", 0, "exceeds"),
+            ({"jobNumber": "200123456-9999"}, "incomplete", 0, None),
+            ({"postingTitle": "Different Software Engineer II"}, "incomplete", 0, None),
+        ]
+        for changes, status, eligible, rejection in cases:
+            with self.subTest(changes=changes):
+                page = encoded({"jobDetails": {"jobsData": {**detail, **changes}}}) + \
+                    "<h1>Software Engineer II</h1><form>Apply now</form>"
+                http = PagesHttp(company, [listing, page])
+                coverage = collect(company, http=http)
+                self.assertEqual(coverage.status, status)
+                self.assertEqual(coverage.eligible, eligible)
+                self.assertEqual(len(http.calls), 2)
+                if rejection:
+                    self.assertIn(rejection, coverage.jobs[0].rejection)
+                if not changes:
+                    self.assertEqual(coverage.jobs[0].employment, "Standard")
+                    self.assertEqual(coverage.jobs[0].required_qualifications,
+                                     detail["minimumQualifications"])
+                    self.assertEqual(coverage.failure_kind, "source_metadata_unavailable")
+                if "jobNumber" in changes or "postingTitle" in changes:
+                    self.assertIn("requisition/title mismatch", coverage.errors[0])
+
     def test_atlassian_count_agreement_and_role_specific_location(self):
         company = replace(self.company, kind="atlassian")
         listing = '<p>1 jobs</p><a href="/company/careers/details/123">Software Engineer II</a>'
@@ -966,6 +993,31 @@ class StoreTests(unittest.TestCase):
         for item in jobs:
             evaluate(item)
         return self.store.save_run(self.store.start_run(), [coverage(jobs, status)])
+
+    def test_removed_company_history_survives_but_stale_digest_is_blocked(self):
+        candidate = job(company="Microsoft")
+        with patch("job_tracker.store.REMOVED_COMPANIES", frozenset()), \
+             patch("job_tracker.digest.REMOVED_COMPANIES", frozenset()):
+            identifier = self.store.save_run(self.store.start_run(), [
+                Coverage("Microsoft", "complete", "official", 1, 1, jobs=[candidate])])
+        before = dict(self.store.db.execute("SELECT * FROM jobs").fetchone())
+        self.assertEqual(self.store.status()["coverage"], [])
+        self.assertIsNone(render([candidate]))
+        for action in (self.store.pending, lambda: self.store.claim(identifier)):
+            with self.assertRaisesRegex(StateError, "removed company"):
+                action()
+        self.assertEqual(dict(self.store.db.execute("SELECT * FROM jobs").fetchone()), before)
+        digest = self.save([job()])
+        payload = json.loads(self.store.pending()["payload"])
+        self.assertEqual(self.store.pending()["id"], digest)
+        self.assertEqual(payload["job_count"], 1)
+        self.assertNotIn("Microsoft", payload["body"]["content"])
+        retained = dict(self.store.db.execute(
+            "SELECT * FROM jobs WHERE company='Microsoft'").fetchone())
+        for field in ("data", "first_discovered", "last_checked", "last_verified", "active"):
+            self.assertEqual(retained[field], before[field])
+        self.assertEqual(self.store.db.execute(
+            "SELECT COUNT(*) FROM outbox_jobs WHERE digest_id=?", (identifier,)).fetchone()[0], 1)
 
     def test_persistence_updates_dedup_and_new_id_reopen(self):
         first = self.save([job()])

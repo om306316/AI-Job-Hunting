@@ -4,6 +4,8 @@ export type JobFilters = { company: string; location: string; postedDays: number
 type FilterableJob = { company: string; location: string; posted?: string };
 export const emptyFilters = (): JobFilters => ({ company: "", location: "", postedDays: 0 });
 export const currentOpeningTitle = (title: string): boolean => !/\bdata[\s-]*engineer(?:s|ing)?\b/i.test(title);
+export const currentOpening = (job: { title: string; company: string; monitoringRemoved?: boolean }): boolean =>
+  job.company !== "Microsoft" && !job.monitoringRemoved && currentOpeningTitle(job.title);
 
 export function indiaDay(timestamp: number = Date.now()): string {
   return new Intl.DateTimeFormat("en-CA", {

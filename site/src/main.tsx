@@ -4,14 +4,14 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWit
 import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
-import { currentOpeningTitle, emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
+import { currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters } from "./filters";
 import "./style.css";
 
 type Job = {
   id: string; company: string; jobId: string; title: string; applyUrl: string;
   location: string; experience: string; posted: string; arrangement: string;
   description: string; fit: "strong" | "aligned"; fitReasons: string[];
-  fitScore: number; skills: string[]; foundOn: string; firstDiscovered?: string; baseline: boolean; closed: boolean;
+  fitScore: number; skills: string[]; foundOn: string; firstDiscovered?: string; baseline: boolean; closed: boolean; monitoringRemoved?: boolean;
 };
 type Method = "direct" | "referral" | "both";
 type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null; method?: Method };
@@ -259,7 +259,7 @@ function App() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next; localStorage.setItem("opening-theme", next);
   }
-  const open = jobs.filter(j => currentOpeningTitle(j.title) && !j.closed && !applications[j.id]?.applied && !dismissed.has(j.id));
+  const open = jobs.filter(j => currentOpening(j) && !j.closed && !applications[j.id]?.applied && !dismissed.has(j.id));
   const applied = jobs.filter(j => applications[j.id]?.applied);
   const directApplied = applied.filter(j => methodOf(applications[j.id]) !== "referral");
   const referralApplied = applied.filter(j => methodOf(applications[j.id]) !== "direct");

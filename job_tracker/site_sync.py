@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
+from .companies import REMOVED_COMPANIES
 from .digest import description
 from .models import Job, data_engineering_title
 from .profile import classify, score
@@ -176,6 +177,8 @@ def snapshot(store):
     latest = store.status()
     documents, closed_ids = {}, set()
     for row in store.db.execute("SELECT * FROM jobs"):
+        if row["company"] in REMOVED_COMPANIES:
+            continue
         identifier = document_id(row["company"], row["job_id"])
         if not row["active"]:
             closed_ids.add(identifier)
@@ -226,6 +229,13 @@ def sync(store, remote=None, settings=None, dry_run=False, request_token=None):
                 remote.put("trackerJobs", identifier, dict(existing[identifier], closed=True))
             writes += 1
             existing[identifier] = dict(existing[identifier], closed=True)
+    for identifier, record in existing.items():
+        if record.get("company") in REMOVED_COMPANIES and not record.get("monitoringRemoved"):
+            record = dict(record, monitoringRemoved=True)
+            if not dry_run:
+                remote.put("trackerJobs", identifier, record)
+            writes += 1
+            existing[identifier] = record
     coverage = status["coverage"]
     metadata = {
         "lastRefreshed": (status["latest_run"] or {}).get("finished"),

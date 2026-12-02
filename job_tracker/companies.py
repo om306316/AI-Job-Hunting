@@ -1,11 +1,13 @@
 from .models import Company
 
 
+# Explicit opt-outs also apply to restored history and pending notifications.
+REMOVED_COMPANIES = frozenset({"Microsoft"})
+
 # Seeds are discovery URLs, not a claim that a portal has a working adapter.
 # Greenhouse boards below were read live and matched to company_name/career URLs.
 COMPANIES = (
     Company("Amazon", "https://www.amazon.jobs/", "amazon"),
-    Company("Microsoft", "https://apply.careers.microsoft.com/careers", "eightfold", "microsoft.com"),
     Company("Google", "https://www.google.com/about/careers/applications/jobs/results/?location=India", "google"),
     Company("Meta", "https://www.metacareers.com/jobs/"),
     Company("Apple", "https://jobs.apple.com/en-in/search?location=india-INDC", "apple"),

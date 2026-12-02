@@ -118,6 +118,28 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.remote.data["applications"], {"keep": {"applied": True}})
         self.assertEqual(self.remote.data["openingDismissals"],
                          {"keep": {"dismissedAt": "2026-12-01T00:00:00Z"}})
+    def test_removed_company_is_suppressed_without_claiming_closed_or_deleting_history(self):
+        identifier = document_id("Microsoft", "old")
+        candidate = Job("Microsoft", "old", "Software Engineer II", "https://example.com/old",
+                        "India", "3 years software experience", employment="Full-time",
+                        tier="confirmed", verified=True)
+        with patch("job_tracker.store.REMOVED_COMPANIES", frozenset()), \
+             patch("job_tracker.digest.REMOVED_COMPANIES", frozenset()):
+            self.store.save_run(self.store.start_run(), [
+                Coverage("Microsoft", "complete", "official", 1, 1, jobs=[candidate])])
+        before = tuple(self.store.db.execute("SELECT * FROM jobs").fetchone())
+        previous = {"company": "Microsoft", "jobId": "old", "closed": False, "title": candidate.title}
+        self.remote.put("trackerJobs", identifier, previous)
+        self.remote.data["openingDismissals"] = {"keep": {"dismissedAt": "2026-12-01"}}
+        result = sync(self.store, self.remote)
+        self.assertEqual(result["jobs"], 0)
+        self.assertEqual(self.remote.get("trackerJobs", identifier),
+                         dict(previous, monitoringRemoved=True))
+        self.assertEqual(self.remote.get("trackerMeta", "status")["companies"], 0)
+        self.assertEqual(tuple(self.store.db.execute("SELECT * FROM jobs").fetchone()), before)
+        self.assertEqual(self.remote.data["applications"], {"keep": {"applied": True}})
+        self.assertEqual(self.remote.data["openingDismissals"], {"keep": {"dismissedAt": "2026-12-01"}})
+        self.assertEqual(sync(self.store, self.remote)["writes"], 0)
     def test_owner_bootstrap_and_refresh_preserve_separate_viewer_membership(self):
         viewers = {"emails": ["viewer@example.com"]}
         self.remote.data["privateConfig"] = {"viewers": viewers}

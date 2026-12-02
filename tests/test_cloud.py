@@ -14,11 +14,11 @@ from job_tracker.store import Store, StateError
 
 
 class SourceDiagnosticsTests(unittest.TestCase):
-    def run_diagnostic(self, names, summary):
+    def run_diagnostic(self, names, summary, adapter="oracle"):
         workflow = Path(__file__).parents[1] / ".github" / "workflows" / "verify-sources.yml"
         script = workflow.read_text(encoding="utf-8").split("python - <<'PY'\n", 1)[1]
         script = textwrap.dedent(script.rsplit("          PY", 1)[0])
-        with patch.dict("os.environ", {"SOURCE_ADAPTER": "oracle", "SOURCE_COMPANIES": names,
+        with patch.dict("os.environ", {"SOURCE_ADAPTER": adapter, "SOURCE_COMPANIES": names,
                                       "GITHUB_SHA": "fixture", "GITHUB_STEP_SUMMARY": str(summary)}), \
                 patch("job_tracker.sources.Http") as http, \
                 patch("job_tracker.sources.collect") as collect, patch("builtins.print"):
@@ -52,6 +52,16 @@ class SourceDiagnosticsTests(unittest.TestCase):
                         self.run_diagnostic(names, Path(temp) / "summary.md")
                     finally:
                         self.assertEqual(self.diagnostic_calls, [])
+
+    def test_selected_diagnostics_require_exact_active_company_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "summary.md"
+            self.run_diagnostic("Apple,Meta,OpenAI,Anthropic", path, "selected")
+            self.assertEqual(set(self.diagnostic_calls), {"Apple", "Meta", "OpenAI", "Anthropic"})
+            for names in ("", "Microsoft", "Apple,Unknown"):
+                with self.subTest(names=names), self.assertRaisesRegex(SystemExit, "Invalid source selection"):
+                    self.run_diagnostic(names, path, "selected")
+                self.assertEqual(self.diagnostic_calls, [])
 
 
 class CloudStateTests(unittest.TestCase):

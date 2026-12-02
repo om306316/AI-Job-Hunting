@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       adapter:
-        description: Registry adapter kind to check without updating tracker state or the site
+        description: Registry adapter kind, or selected for exact company names across adapters; read-only
         required: true
         default: oracle
         type: string
@@ -45,19 +45,23 @@ jobs:
         run: |
           python - <<'PY'
           import json, os, time
+          from collections import Counter
           from concurrent.futures import ThreadPoolExecutor
+          from datetime import datetime, timezone
           from pathlib import Path
           from job_tracker.companies import COMPANIES
+          from job_tracker.eligibility import INDIA, potential_role
           from job_tracker.sources import Http, collect
 
           adapter = os.environ["SOURCE_ADAPTER"]
-          selected = [company for company in COMPANIES if company.kind == adapter]
+          selected = [company for company in COMPANIES
+                      if adapter == "selected" or company.kind == adapter]
           if not selected:
               raise SystemExit("No registered sources use adapter: " + adapter)
           raw_names = os.environ.get("SOURCE_COMPANIES", "")
           names = {name.strip() for name in raw_names.split(",") if name.strip()}
           unknown = names - {company.name for company in selected}
-          if unknown or (raw_names.strip() and not names):
+          if unknown or (raw_names.strip() and not names) or (adapter == "selected" and not names):
               raise SystemExit("Invalid source selection for adapter: " + adapter)
           if names:
               selected = [company for company in selected if company.name in names]
@@ -110,10 +114,24 @@ jobs:
           def probe(company):
               http = Http(company, timeout=15)
               started = time.monotonic()
+              checked_at = datetime.now(timezone.utc).isoformat()
               coverage = collect(company, timeout=15, max_pages=8, http=http)
+              india = [job for job in coverage.jobs
+                       if ((job.country or "").upper() in ("IN", "IND", "INDIA")
+                           if job.country else bool(INDIA.search(job.location)))]
               return {
                   "company": company.name, "source": coverage.source,
+                  "official_site": company.career_url, "checked_at_utc": checked_at,
                   "status": coverage.status, "seen": coverage.seen,
+                  "india_seen": len(india),
+                  "india_software_candidates": sum(potential_role(job.title) for job in india),
+                  "india_rejection_reasons": dict(Counter(job.rejection for job in india)),
+                  "india_jobs": [{
+                      "id": job.job_id, "title": job.title, "location": job.location,
+                      "url": job.url, "verified": job.verified, "tier": job.tier,
+                      "rejection": job.rejection, "employment": job.employment,
+                      "minimum_experience": job.minimum_experience,
+                  } for job in india],
                   "eligible": coverage.eligible, "needs_review": coverage.needs_review,
                   "failure_kind": coverage.failure_kind, "errors": coverage.errors,
                   "http_attempts": http.request_count,
