@@ -2,8 +2,8 @@
   <title>Job Radar</title>
   <style>
     :root {
-      --cp-surface: #111d30;
-      --cp-border: #a8b8ce;
+      --cp-surface: #000000;
+      --cp-border: #b0b0b0;
       --cp-accent: #60a5fa;
       --cp-accent-fg: #ffffff;
     }

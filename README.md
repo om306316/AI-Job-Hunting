@@ -857,8 +857,9 @@ distinct styling. All dates/times are displayed in Asia/Kolkata. A toast offers
 Undo after application-status changes. Motion is limited to opacity/transforms,
 initial row animation is capped, and reduced-motion preferences disable it.
 Search, status buttons and tabs support the keyboard; `/` focuses search.
-The shared light/dark palette uses blue accents and cool slate/navy surfaces,
-including the browser icon. Tracking buttons have at least 44px touch targets.
+The light theme uses blue accents on cool slate surfaces; the dark theme is true
+OLED black (#000000) with neutral grey borders and text, keeping the blue Apply
+accent, including the browser icon and theme colour. Tracking buttons have at least 44px touch targets.
 Additional read-only Google viewers can be explicitly listed by an administrator
 in `privateConfig/viewers`, using an `emails` array of exact addresses. Both
 owner and viewers must have verified Google identities. Viewers can read Jobs,

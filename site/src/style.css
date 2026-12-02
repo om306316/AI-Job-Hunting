@@ -37,40 +37,40 @@
 }
 html[data-theme="dark"] {
   color-scheme: dark;
-  --cp-bg: #0b1220;
-  --cp-bg-elevated: #101b2c;
-  --cp-surface: #111d30;
-  --cp-surface-soft: #17253a;
-  --cp-border: #2b3d56;
-  --cp-border-strong: #536d8d;
-  --cp-text: #e6edf7;
-  --cp-text-muted: #a8b8ce;
-  --cp-text-soft: #bbcae0;
+  --cp-bg: #000000;
+  --cp-bg-elevated: #070707;
+  --cp-surface: #000000;
+  --cp-surface-soft: #121212;
+  --cp-border: #2a2a2a;
+  --cp-border-strong: #6b6b6b;
+  --cp-text: #f2f2f2;
+  --cp-text-muted: #b0b0b0;
+  --cp-text-soft: #c8c8c8;
   --cp-accent: #60a5fa;
   --cp-accent-hover: #93c5fd;
-  --cp-accent-soft: rgba(96, 165, 250, 0.12);
-  --cp-accent-fg: #091525;
-  --cp-status-neutral: #b6c4d6;
-  --cp-status-neutral-soft: #253247;
+  --cp-accent-soft: rgba(96, 165, 250, 0.14);
+  --cp-accent-fg: #000000;
+  --cp-status-neutral: #d0d0d0;
+  --cp-status-neutral-soft: #1c1c1c;
   --cp-status-direct: #6ee7b7;
-  --cp-status-direct-soft: #12362f;
+  --cp-status-direct-soft: #07241d;
   --cp-status-referral: #c4b5fd;
-  --cp-status-referral-soft: #2b2450;
+  --cp-status-referral-soft: #1a1533;
   --cp-status-both: #67e8f9;
-  --cp-status-both-soft: #123440;
-  --cp-status-fg: #0b1220;
+  --cp-status-both-soft: #06222b;
+  --cp-status-fg: #000000;
   --cp-dismiss: #fcd34d;
-  --cp-dismiss-soft: #3a2e16;
+  --cp-dismiss-soft: #261d08;
   --cp-success: #4ade80;
   --cp-danger: #f87171;
   --cp-warning: #fbbf24;
   --cp-link: #93c5fd;
-  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.32);
-  --cp-overlay: rgba(17, 29, 48, 0.88);
-  --cp-panel: rgba(17, 29, 48, 0.85);
-  --cp-panel-strong: rgba(17, 29, 48, 0.98);
+  --cp-shadow: 0 18px 48px rgba(0, 0, 0, 0.6);
+  --cp-overlay: rgba(0, 0, 0, 0.88);
+  --cp-panel: rgba(0, 0, 0, 0.85);
+  --cp-panel-strong: rgba(0, 0, 0, 0.98);
   --cp-sheen: rgba(255, 255, 255, 0.04);
-  --cp-highlight: rgba(96, 165, 250, 0.12);
+  --cp-highlight: rgba(96, 165, 250, 0.14);
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--cp-surface); color: var(--cp-text); font: 14px/1.5 "Segoe UI", Aptos, Calibri, -apple-system, BlinkMacSystemFont, sans-serif; }
