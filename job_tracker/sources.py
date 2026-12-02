@@ -960,7 +960,7 @@ def apple(company, http):
             if isinstance(locations, dict):
                 locations = [locations]
             countries = [loc.get("countryID", "").removeprefix("iso-country-") for loc in locations]
-            jobs.append(Job(company.name, identifier, row["postingTitle"], canonical(urljoin(final, paths[0])),
+            jobs.append(Job(company.name, identifier, text(row["postingTitle"]), canonical(urljoin(final, paths[0])),
                             "; ".join(loc.get("name", "") for loc in locations),
                             text(row.get("jobSummary", "")), employment=row.get("employmentType"),
                             posted=row.get("postDateInGMT") or row.get("postingDate"),

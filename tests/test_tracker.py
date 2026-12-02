@@ -873,7 +873,7 @@ class SourceTests(unittest.TestCase):
         company = Company("Apple", "https://jobs.apple.com/en-in/search?location=india-INDC", "apple")
         identifier = "200123456-0321"
         row = {"id": identifier, "reqId": identifier, "positionId": "200123456",
-               "postingTitle": "Software Engineer II",
+               "postingTitle": " Software Engineer II ",
                "jobSummary": "Build backend services.", "standardWeeklyHours": 40,
                "locations": [{"name": "Bengaluru", "countryID": "iso-country-IND",
                               "countryName": "India"}]}
