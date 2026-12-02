@@ -37,7 +37,7 @@ def employer_host(host, seed):
     # Keep tenant scope on shared Workday domains.
     if seed.endswith((".myworkdayjobs.com", ".myworkdaysite.com", ".eightfold.ai",
                       ".darwinbox.in", ".mynexthire.com", ".turbohire.co", ".avature.net",
-                      ".sensehq.com", ".njoyn.com")):
+                      ".sensehq.com", ".njoyn.com", ".freshteam.com")):
         return host == seed
     labels = 3 if seed.endswith((".co.in", ".bank.in", ".co.uk", ".com.au")) else 2
     seed = ".".join(seed.split(".")[-labels:])
@@ -356,6 +356,9 @@ def verify(job, http, cached_page=None, fresh_metadata=None):
     if job.source_kind == "phenom":
         from .phenom import verify as verify_phenom
         return verify_phenom(job, http, cached_page)
+    if job.source_kind == "freshteam":
+        from .freshteam import verify as verify_freshteam
+        return verify_freshteam(job, http, cached_page)
     if job.source_kind == "globallogic":
         from .globallogic import verify as verify_globallogic
         return verify_globallogic(job, http, cached_page)
@@ -1547,6 +1550,10 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         elif company.kind == "globallogic":
             from .globallogic import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
+        elif company.kind == "freshteam":
+            from .freshteam import inventory
             jobs, source = inventory(company, http)
             complete, errors = True, []
         elif company.kind == "phenom":
