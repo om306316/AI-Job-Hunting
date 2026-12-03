@@ -5,6 +5,7 @@ import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTi
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
 import { companyHideKey, currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "./filters";
+import { dailyQuote } from "./quotes";
 import { StatsDisplay } from "./components/StatsDisplay";
 import { ChoiceSelect, OptionPicker } from "./components/OptionPicker";
 import { ChevronIcon, HideIcon, SearchIcon, SparkIcon, ThemeIcon } from "./components/icons";
@@ -74,8 +75,19 @@ function App() {
     return () => removeEventListener("keydown", shortcut);
   }, []);
   useEffect(() => {
-    const timer = setInterval(() => setDay(today()), 60_000);
-    return () => clearInterval(timer);
+    // Intervals pause or throttle in background/suspended tabs, so re-read the IST day on resume too.
+    const sync = () => setDay(today());
+    const resume = () => { if (document.visibilityState === "visible") sync(); };
+    const timer = setInterval(sync, 60_000);
+    document.addEventListener("visibilitychange", resume);
+    addEventListener("pageshow", sync);
+    addEventListener("focus", sync);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
+      removeEventListener("pageshow", sync);
+      removeEventListener("focus", sync);
+    };
   }, []);
   useEffect(() => {
     let stop: (() => void) | undefined, disposed = false;
@@ -423,9 +435,16 @@ function App() {
             })}
           </div>}
         </section>)}</div>
-      <footer><span><span className="dot"/> Official sources. Thoughtful matches.</span><details><summary>{meta.complete ?? 0} of {meta.companies ?? 44} portals complete</summary><p>{meta.limitations?.join(" · ") || "Coverage details will appear after sync."}</p><p>Incomplete coverage never means no openings. Last refreshed times use India Standard Time.</p></details></footer>
       </>}
     </main>}
+    <footer>
+      <div className="footer-intro"><span className="footer-tagline"><span className="dot"/> Official sources. Thoughtful matches.</span>
+        <figure className="daily-quote" aria-labelledby="daily-quote-label" data-day={day}>
+          <figcaption id="daily-quote-label">Daily encouragement</figcaption>
+          <p>{dailyQuote(day)}</p>
+        </figure></div>
+      {user && workspaceReady && <details><summary>{meta.complete ?? 0} of {meta.companies ?? 44} portals complete</summary><p>{meta.limitations?.join(" · ") || "Coverage details will appear after sync."}</p><p>Incomplete coverage never means no openings. Last refreshed times use India Standard Time.</p></details>}
+    </footer>
     {toast && <div className="toast" role="status"><span>✓</span>{toast.text}{toast.undo && <button onClick={() => toast.undo!().catch(e => setError("Could not undo: " + e.message))}>Undo</button>}<button aria-label="Dismiss notification" onClick={() => setToast(undefined)}>×</button></div>}
   </div>;
 }

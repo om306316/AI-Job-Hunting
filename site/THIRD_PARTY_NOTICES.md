@@ -9,8 +9,15 @@
 
 - `apps/www/components/tool-ui/stats-display/stats-display.tsx` (card layout, hairline dividers, staggered entry)
 - `apps/www/components/tool-ui/option-list/option-list.tsx` (selection indicator, row highlight, label/meta layout)
+- `apps/www/app/components/home/home-background.tsx` (a fixed-position, non-interactive, `aria-hidden`
+  decorative backdrop that fades in once; reimplemented as the `body::before`/`body::after` layers and
+  `page-bg-in` keyframes in `src/style.css`)
 
 Only these layout and interaction patterns were reimplemented for this site's React and CSS tokens.
+The backdrop's glow, dot-grid and fade-out masks are original CSS. The general idea of layered
+radial gradients, dot grids and masks was also informed by browsing the
+[ui-layouts/ui-tools](https://github.com/ui-layouts/ui-tools) background tooling, which has no reuse
+licence, so none of its code or assets were copied.
 The upstream repository is archived (read-only) and is not installed as a dependency, so this site
 does not receive upstream updates or fixes for the adapted code.
 

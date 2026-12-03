@@ -936,6 +936,15 @@ are adapted from the archived MIT-licensed
 [`site/THIRD_PARTY_NOTICES.md`](site/THIRD_PARTY_NOTICES.md). Animations are
 short and are disabled under `prefers-reduced-motion`.
 
+A faint accent glow and dot grid sit behind the header only, in both themes.
+They are CSS layers that ignore clicks and fade out before the listings, which
+stay on solid surfaces. The page footer, outside the main content, shows one
+short original **Daily encouragement** line. It is picked locally from a fixed
+list (`site/src/quotes.ts`) by the India Standard Time calendar day, so every
+viewer sees the same line all day. It changes at IST midnight while the page is
+open, and also when a sleeping or background tab is reopened. No quote service,
+database write or schedule is involved.
+
 ### Configure and deploy a dedicated free project
 
 Use a **new Firebase Spark project**, not an existing app's database/ruleset.

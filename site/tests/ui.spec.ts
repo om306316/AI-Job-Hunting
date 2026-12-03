@@ -2,7 +2,8 @@ import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { currentOpening } from "../src/filters";
+import { currentOpening, indiaDay } from "../src/filters";
+import { dailyQuote } from "../src/quotes";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
 const hideKey = (company: string) => createHash("sha256").update(company,"utf8").digest("hex");
@@ -306,6 +307,82 @@ test("Job Radar shares its visible mark with the browser favicon in both themes"
   await page.setViewportSize({width:390,height:844});
   await expect(page.getByRole("link",{name:/Job Radar/})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+const emulatorConfig = (page: Page) => page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+const quoteText = (page: Page) => page.getByRole("figure",{name:"Daily encouragement"}).locator("p");
+test("decorative background stays behind content, never intercepts clicks, overflows or animates under reduced motion", async ({page}) => {
+  await emulatorConfig(page);
+  await page.goto("/");
+  await expect(page.getByRole("button",{name:/Continue with Google/})).toBeEnabled();
+  for (const theme of ["dark","light"]) {
+    if (await page.locator("html").getAttribute("data-theme") !== theme) await page.getByRole("button",{name:"Toggle color theme"}).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme",theme);
+    for (const width of [1440,390]) {
+      await page.setViewportSize({width,height:width > 400 ? 1100 : 844});
+      const layers = await page.evaluate(()=>["::before","::after"].map(part=>{
+        const s = getComputedStyle(document.body,part);
+        return {content:s.content,position:s.position,zIndex:s.zIndex,pointerEvents:s.pointerEvents,image:s.backgroundImage};
+      }));
+      for (const layer of layers) {
+        expect(layer).toMatchObject({content:'""',position:"absolute",zIndex:"-1",pointerEvents:"none"});
+        expect(layer.image).toContain("radial-gradient");
+      }
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth),`${theme} ${width}`).toBe(width);
+      for (const name of ["Toggle color theme","Continue with Google"]) {
+        const button = page.getByRole("button",{name:new RegExp(name)});
+        const box = (await button.boundingBox())!;
+        expect(await page.evaluate(([x,y])=>document.elementFromPoint(x,y)?.closest("button")?.textContent || document.elementFromPoint(x,y)?.closest("button")?.getAttribute("aria-label"),
+          [box.x + box.width / 2, box.y + box.height / 2])).toMatch(new RegExp(name));
+      }
+    }
+  }
+  const animation = () => page.evaluate(()=>getComputedStyle(document.body,"::before").animationName);
+  expect(await animation()).toBe("page-bg-in");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  expect(await animation()).toBe("none");
+});
+test("daily encouragement sits in the page footer outside main and stays the same across reloads within an IST day", async ({page}) => {
+  await emulatorConfig(page);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.clock.setFixedTime(new Date("2026-12-02T18:30:00.000Z"));
+  await page.goto("/");
+  const footer = page.getByRole("contentinfo");
+  await expect(footer.getByRole("figure",{name:"Daily encouragement"})).toBeVisible();
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03"));
+  expect(await page.getByRole("figure",{name:"Daily encouragement"}).evaluate(figure=>figure.closest("main"))).toBeNull();
+  await expect(footer).not.toContainText("portals complete");
+  await page.clock.setFixedTime(new Date("2026-12-03T18:29:59.999Z"));
+  await page.reload();
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03"));
+  await page.clock.setFixedTime(new Date("2026-12-03T18:30:00.000Z"));
+  await page.reload();
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-04"));
+  await page.setViewportSize({width:390,height:844});
+  await quoteText(page).scrollIntoViewIfNeeded();
+  await expect(quoteText(page)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+test("daily encouragement changes at IST midnight while open and catches up when a suspended tab resumes", async ({page}) => {
+  await emulatorConfig(page);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.clock.install({time:new Date("2026-12-31T18:28:30.000Z")});
+  await page.goto("/");
+  const figure = page.getByRole("figure",{name:"Daily encouragement"});
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-31"));
+  await page.clock.runFor(120_000);
+  await expect(figure).toHaveAttribute("data-day","2027-01-01");
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01"));
+  await page.clock.pauseAt(new Date("2026-12-31T18:45:00.000Z"));
+  await page.clock.setSystemTime(new Date("2027-01-02T03:30:00.000Z"));
+  await page.waitForTimeout(250);
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01"));
+  await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
+  await expect(figure).toHaveAttribute("data-day","2027-01-02");
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-02"));
+  await page.clock.setSystemTime(new Date("2027-01-02T18:30:05.000Z"));
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-03"));
+  expect(indiaDay(Date.parse("2027-01-02T18:30:05.000Z"))).toBe("2027-01-03");
 });
 test("legacy direct, referral and Both share one record and preserve history through method changes", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { newestFirst, officialDate, openingDate } from "../src/dates";
-import { currentOpening, currentOpeningTitle, emptyFilters, jobLocations, matchesJobFilters, matchesJobSearch } from "../src/filters";
+import { currentOpening, currentOpeningTitle, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "../src/filters";
+import { DAILY_QUOTES, dailyQuote } from "../src/quotes";
 
 test("search matches job IDs and displayed titles partially, case-insensitively and after trimming", () => {
   const job = { jobId: "J0326-2054", title: "Software  Engineer II – Backend Platform", company: "Example", location: "Hyderabad, India", skills: ["C#"] };
@@ -75,4 +76,33 @@ test("company and exact individual locations combine without splitting city-coun
   expect(matchesJobFilters(job, { ...filters, company: "Other" }, "2026-12-01")).toBe(false);
   expect(matchesJobFilters(job, { ...filters, location: "India" }, "2026-12-01")).toBe(false);
   expect(matchesJobFilters(job, { ...filters, location: "Chennai, India" }, "2026-12-01")).toBe(false);
+});
+
+test("daily encouragement is stable for a whole IST day and changes on every next IST day", () => {
+  expect(new Set(DAILY_QUOTES).size).toBe(DAILY_QUOTES.length);
+  for (const line of DAILY_QUOTES) {
+    expect(line.trim()).toBe(line);
+    expect(line.length).toBeLessThanOrEqual(64);
+    expect(line).not.toMatch(/[—–]\s*\p{Lu}|\bsaid\b/u);
+  }
+  const quoteAt = (iso: string) => dailyQuote(indiaDay(Date.parse(iso)));
+  // Same IST day from 00:00 to 23:59:59.999 IST, regardless of the UTC date.
+  for (const iso of ["2026-12-02T18:30:00.000Z", "2026-12-03T04:00:00.000Z", "2026-12-03T18:29:59.999Z"]) expect(quoteAt(iso)).toBe(dailyQuote("2026-12-03"));
+  expect(quoteAt("2026-12-31T18:29:59.999Z")).toBe(dailyQuote("2026-12-31"));
+  expect(quoteAt("2026-12-31T18:30:00.000Z")).toBe(dailyQuote("2027-01-01"));
+  const boundaries = [["2026-01-31", "2026-02-01"], ["2026-02-28", "2026-03-01"], ["2028-02-28", "2028-02-29"], ["2028-02-29", "2028-03-01"],
+    ["2026-04-30", "2026-05-01"], ["2026-12-31", "2027-01-01"], ["2027-12-31", "2028-01-01"]];
+  for (const [day, next] of boundaries) expect(dailyQuote(next), `${day} -> ${next}`).not.toBe(dailyQuote(day));
+  // Walk every IST day across four years, including leap day: consecutive days differ and the full set rotates.
+  let previous = "";
+  const window: string[] = [];
+  for (let t = Date.parse("2025-01-01T06:30:00Z"); t < Date.parse("2029-01-01T06:30:00Z"); t += 86_400_000) {
+    const quote = dailyQuote(indiaDay(t));
+    expect(quote).not.toBe(previous);
+    previous = quote;
+    window.push(quote);
+    if (window.length > DAILY_QUOTES.length) window.shift();
+    if (window.length === DAILY_QUOTES.length) expect(new Set(window).size).toBe(DAILY_QUOTES.length);
+  }
+  expect(dailyQuote("not-a-day")).toBe(DAILY_QUOTES[0]);
 });
