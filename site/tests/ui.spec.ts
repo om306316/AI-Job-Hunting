@@ -35,6 +35,20 @@ function statusButton(page: Page, id: string, method: string) {
   return page.getByRole("group",{name:`Application status for ${id}`,exact:true})
     .getByRole("button",{name:labels[method],exact:true});
 }
+const picker = (page: Page, field: string) => page.getByRole("combobox",{name:field,exact:true});
+async function pick(page: Page, field: string, option: string) {
+  await picker(page,field).click();
+  await page.getByRole("listbox").getByRole("option",{name:option,exact:true}).click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(picker(page,field)).toHaveText(option);
+}
+async function expectOptions(page: Page, field: string, labels: string[]) {
+  await picker(page,field).click();
+  await expect(page.getByRole("listbox").locator(".picker-option-label")).toHaveText(labels);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(picker(page,field)).toBeFocused();
+}
 test("Microsoft removal hides current jobs while preserving applied and referral history", async ({page}) => {
   await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
   await put("privateConfig","owner",{email:"owner@example.com"});
@@ -59,7 +73,7 @@ test("Microsoft removal hides current jobs while preserving applied and referral
   await page.getByRole("button",{name:/Continue with Google/}).click();
   await expect(page.locator('[data-job-id="active"]')).toBeVisible();
   await expect(page.locator(".job-row")).toHaveCount(1);
-  await expect(page.locator('select option[value="Microsoft"]')).toHaveCount(0);
+  await expectOptions(page,"Company",["All companies","Synthetic active company"]);
   for (const name of [/^Applied 1/,/^Referral applied 1/]) {
     await page.getByRole("button",{name}).click();
     await expect(page.locator('[data-job-id="retired-history"]')).toBeVisible();
@@ -572,15 +586,16 @@ test("company, individual location and posted filters combine with search and re
     await page.goto("/");
     await page.getByRole("button",{name:/Continue with Google/}).click();
     await expect(page.locator(".job-row")).toHaveCount(8);
-    const company = page.getByRole("combobox",{name:"Company",exact:true});
-    const location = page.getByRole("combobox",{name:"Location",exact:true});
-    const posted = page.getByRole("combobox",{name:"Posted",exact:true});
-    await expect(company.locator("option")).toHaveText(["All companies","Example fixture","Other fixture"]);
-    await expect(location.locator("option")).toHaveText(["All locations","Bengaluru, India","Hyderabad, India"]);
+    const company = picker(page,"Company");
+    const location = picker(page,"Location");
+    const posted = picker(page,"Posted");
+    await expectOptions(page,"Company",["All companies","Example fixture","Other fixture"]);
+    await expectOptions(page,"Location",["All locations","Bengaluru, India","Hyderabad, India"]);
+    await expectOptions(page,"Posted",["Any time","Today (IST)","Last 7 days","Last 30 days"]);
     expect(await page.locator(".new-section .job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")))).toEqual(["new-recent","new-old"]);
-    await company.selectOption("Example fixture");
-    await location.selectOption("Hyderabad, India");
-    await posted.selectOption("1");
+    await pick(page,"Company","Example fixture");
+    await pick(page,"Location","Hyderabad, India");
+    await pick(page,"Posted","Today (IST)");
     await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("C#");
     await expect(page.locator(".job-row")).toHaveCount(3);
     for (const title of ["New openings for today","Strong fits","Other openings aligning"]) {
@@ -598,6 +613,60 @@ test("company, individual location and posted filters combine with search and re
     await expect(location).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(posted).toBeFocused();
+    await page.keyboard.press("Enter");
+    const postedList = page.getByRole("listbox");
+    await expect(postedList.getByRole("option",{name:"Today (IST)",exact:true})).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(postedList.getByRole("option",{name:"Last 7 days",exact:true})).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(postedList).toHaveCount(0);
+    await expect(posted).toHaveText("Today (IST)");
+    await expect(posted).toBeFocused();
+
+    const companies = page.getByRole("listbox",{name:"Company options",exact:true});
+    const companySearch = page.getByRole("combobox",{name:"Search companies",exact:true});
+    await company.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(companySearch).toBeFocused();
+    await expect(companies.getByRole("option",{name:"Example fixture",exact:true})).toHaveAttribute("aria-checked","true");
+    await expect(companies.getByRole("option",{name:"Example fixture",exact:true})).toHaveAttribute("aria-selected","true");
+    await expect(companies.getByRole("button")).toHaveCount(0);
+    await page.keyboard.press("ArrowDown");
+    await expect(companies.getByRole("option",{name:"Other fixture",exact:true})).toHaveAttribute("aria-selected","true");
+    await page.keyboard.press("Enter");
+    await expect(companies).toHaveCount(0);
+    await expect(company).toHaveText("Other fixture");
+    await expect(company).toBeFocused();
+    await expect(page.locator(".job-row")).toHaveCount(1);
+    await expect(page.getByRole("button",{name:"Hide Other fixture from Jobs",exact:true})).toBeEnabled();
+    await page.keyboard.press("x");
+    await expect(companySearch).toBeFocused();
+    await expect(companySearch).toHaveValue("x");
+    await page.keyboard.type("ample FIX");
+    await expect(companies.locator(".picker-option-label")).toHaveText(["Example fixture"]);
+    await page.keyboard.press("Enter");
+    await expect(company).toHaveText("Example fixture");
+    await expect(page.locator(".job-row")).toHaveCount(3);
+    await page.keyboard.press("Enter");
+    await expect(companySearch).toBeFocused();
+    await page.keyboard.type("zz-no-company");
+    await expect(companies.getByRole("option")).toHaveCount(0);
+    await expect(page.getByText("No companies match “zz-no-company”.")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(companies).toHaveCount(0);
+    await expect(company).toBeFocused();
+    await expect(company).toHaveText("Example fixture");
+    await page.keyboard.press("Enter");
+    await expect(companySearch).toHaveValue("");
+    await page.keyboard.press("Tab");
+    await expect(companies).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Hide Example fixture from Jobs",exact:true})).toBeFocused();
+    await company.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(companySearch).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(companies).toHaveCount(0);
+    await expect(company).toBeFocused();
     const screenshots = path.resolve("..",".tracker","screenshots");
     mkdirSync(screenshots,{recursive:true});
     await page.screenshot({path:path.join(screenshots,"filters-desktop.png"),animations:"disabled"});
@@ -606,11 +675,19 @@ test("company, individual location and posted filters combine with search and re
     await expect(company).toBeVisible();
     await expect(location).toBeVisible();
     await expect(posted).toBeVisible();
+    await company.click();
+    const popup = await page.locator(".picker-content").boundingBox();
+    if (!popup) throw new Error("Company picker popup has no layout bounds");
+    expect(popup.x).toBeGreaterThanOrEqual(0);
+    expect(popup.x + popup.width).toBeLessThanOrEqual(390);
+    expect(popup.y + popup.height).toBeLessThanOrEqual(844);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+    await page.keyboard.press("Escape");
     await page.screenshot({path:path.join(screenshots,"filters-mobile.png"),animations:"disabled"});
     await page.getByRole("button",{name:"Reset filters",exact:true}).click();
-    await expect(company).toHaveValue("");
-    await expect(location).toHaveValue("");
-    await expect(posted).toHaveValue("0");
+    await expect(company).toHaveText("All companies");
+    await expect(location).toHaveText("All locations");
+    await expect(posted).toHaveText("Any time");
     await expect(page.getByRole("searchbox",{name:"Search job ID or title"})).toHaveValue("");
     await expect(page.locator(".job-row")).toHaveCount(8);
     await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(1);
@@ -645,8 +722,8 @@ test("Hide beside Company keeps a company out of Jobs until shown, without touch
   await page.goto("/");
   await page.getByRole("button",{name:/Continue with Google/}).click();
   const ids = () => page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")).sort());
-  const company = page.getByRole("combobox",{name:"Company",exact:true});
-  const location = page.getByRole("combobox",{name:"Location",exact:true});
+  const company = picker(page,"Company");
+  const location = picker(page,"Location");
   const search = page.getByRole("searchbox",{name:"Search job ID or title"});
   const hideButton = page.locator(".hide-company");
   const toast = page.locator(".toast");
@@ -663,21 +740,21 @@ test("Hide beside Company keeps a company out of Jobs until shown, without touch
   await expect(page.getByRole("button",{name:"Hide company (choose a company first)",exact:true})).toBeDisabled();
   await expect(page.locator(".hidden-companies")).toHaveCount(0);
   await beside();
-  await location.selectOption("Pune, India");
+  await pick(page,"Location","Pune, India");
   await search.fill("engineer");
-  await company.selectOption("Synthetic hide co");
+  await pick(page,"Company","Synthetic hide co");
   await expect.poll(ids).toEqual(["hide-1","hide-2"]);
   const hideCo = page.getByRole("button",{name:"Hide Synthetic hide co from Jobs",exact:true});
   await expect(hideCo).toBeEnabled();
   await hideCo.focus();
   await page.keyboard.press("Enter");
   await expect(toast).toContainText("Synthetic hide co hidden from Jobs. Applications and removed listings are unchanged.");
-  await expect(company).toHaveValue("");
+  await expect(company).toHaveText("All companies");
   await expect(company).toBeFocused();
-  await expect(location).toHaveValue("Pune, India");
+  await expect(location).toHaveText("Pune, India");
   await expect(search).toHaveValue("engineer");
   await expect.poll(ids).toEqual(["keep-1"]);
-  await expect(company.locator("option")).toHaveText(["All companies","Synthetic keep co"]);
+  await expectOptions(page,"Company",["All companies","Synthetic keep co"]);
   await expect(page.getByText("Showing 1 of 2 openings · 2 from hidden companies not shown")).toBeVisible();
   await expect(page.getByRole("button",{name:/^Jobs 2/})).toBeVisible();
   const key = hideKey("Synthetic hide co");
@@ -688,7 +765,7 @@ test("Hide beside Company keeps a company out of Jobs until shown, without touch
   await expect(toast).toContainText("Synthetic hide co is back in Jobs.");
   await expect.poll(ids).toEqual(["hide-1","hide-2","keep-1"]);
   expect(await storedIds("companyHides")).toEqual([]);
-  await company.selectOption("Synthetic hide co");
+  await pick(page,"Company","Synthetic hide co");
   await hideCo.click();
   await expect.poll(ids).toEqual(["keep-1"]);
   await page.getByRole("button",{name:"Reset filters",exact:true}).click();
@@ -712,7 +789,7 @@ test("Hide beside Company keeps a company out of Jobs until shown, without touch
   await panel.locator("summary").click();
   await expect(panel.locator("summary")).toContainText("Hidden companies 1");
   await expect(panel.locator("li")).toHaveText([/Synthetic hide co\s*3 openings hidden\s*Show/]);
-  await company.selectOption("Synthetic keep co");
+  await pick(page,"Company","Synthetic keep co");
   await beside();
   const screenshots = path.resolve("..",".tracker","screenshots");
   mkdirSync(screenshots,{recursive:true});
@@ -724,7 +801,7 @@ test("Hide beside Company keeps a company out of Jobs until shown, without touch
   await page.locator(".job-filters").evaluate(node=>{ node.scrollIntoView({block:"start"}); scrollBy(0,-16); });
   await page.screenshot({path:path.join(screenshots,"company-hide-mobile.png"),animations:"disabled"});
   await page.setViewportSize({width:1440,height:1000});
-  await company.selectOption("");
+  await pick(page,"Company","All companies");
   await page.getByRole("button",{name:"Show Synthetic hide co in Jobs",exact:true}).click();
   await expect(toast).toContainText("Synthetic hide co is back in Jobs. Individually removed listings stay removed.");
   await expect.poll(ids).toEqual(["hide-1","hide-2","hide-future","keep-1","keep-2","keep-future"]);
@@ -767,8 +844,29 @@ test("job ID and title search combines with filters, clears and stays read-only 
   await page.getByRole("button",{name:/Continue with Google/}).click();
   await expect(page.locator(".job-row")).toHaveCount(3);
   const search = page.getByRole("searchbox",{name:"Search job ID or title"});
-  const company = page.getByRole("combobox",{name:"Company",exact:true});
+  const company = picker(page,"Company");
   const ids = () => page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")).sort());
+  const box = async (locator: ReturnType<Page["locator"]>) => {
+    const bounds = await locator.boundingBox();
+    if (!bounds) throw new Error("Toolbar control has no layout bounds");
+    return bounds;
+  };
+  const searchLeftOfCompany = async (maxCompanyWidth: number) => {
+    const [field, companyBox, toolbar] = [await box(page.locator(".search")), await box(company), await box(page.locator(".job-filters"))];
+    expect(field.x + field.width).toBeLessThanOrEqual(companyBox.x);
+    expect(companyBox.x - field.x - field.width).toBeLessThanOrEqual(24);
+    expect(Math.abs(field.y + field.height / 2 - companyBox.y - companyBox.height / 2)).toBeLessThanOrEqual(2);
+    expect(companyBox.width).toBeLessThanOrEqual(maxCompanyWidth);
+    expect(companyBox.width).toBeLessThan(field.width);
+    expect(companyBox.width / toolbar.width).toBeLessThan(.25);
+  };
+  await searchLeftOfCompany(210);
+  expect(await page.locator(".job-filters > *").evaluateAll(nodes=>nodes.map(n=>n.className))).toEqual(["search-field","filter-field company-filter","filter-field location-filter","filter-field posted-filter","quiet reset-filters"]);
+  await expect(page.locator(".workspace-bar").getByRole("searchbox")).toHaveCount(0);
+  await expect(page.getByRole("searchbox")).toHaveCount(1);
+  await page.setViewportSize({width:1024,height:900});
+  await searchLeftOfCompany(210);
+  await page.setViewportSize({width:1440,height:1000});
   await expect(page.getByText("Search job ID or title",{exact:true})).toBeVisible();
   await page.evaluate(()=>(document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press("/");
@@ -783,17 +881,17 @@ test("job ID and title search combines with filters, clears and stays read-only 
   }
   await search.fill("platform");
   await expect(page.getByText("Showing 2 of 3 openings")).toBeVisible();
-  await company.selectOption("Other search co");
+  await pick(page,"Company","Other search co");
   await expect(page.locator(".job-row")).toHaveCount(0);
   await expect(page.getByText("Showing 0 of 3 openings")).toBeVisible();
   await expect(page.getByText("No matches in this section.").first()).toBeVisible();
-  await company.selectOption("Synthetic search co");
+  await pick(page,"Company","Synthetic search co");
   await search.fill("no-such-job-id");
   await expect(page.locator(".job-row")).toHaveCount(0);
   await page.getByRole("button",{name:"Clear search",exact:true}).click();
   await expect(search).toHaveValue("");
   await expect(search).toBeFocused();
-  await expect(company).toHaveValue("Synthetic search co");
+  await expect(company).toHaveText("Synthetic search co");
   await expect.poll(ids).toEqual(["J0326-2054","R-77.1/AB"]);
   await expect(page.getByText("Showing 2 of 3 openings")).toBeVisible();
   await search.fill("J0326");
@@ -801,6 +899,8 @@ test("job ID and title search combines with filters, clears and stays read-only 
   await expect(search).toHaveValue("");
   await expect(page.locator(".job-row")).toHaveCount(2);
   await page.getByRole("button",{name:/^Applied 1/}).click();
+  await expect(company).toHaveCount(0);
+  await expect(page.getByRole("group",{name:"Search applications",exact:true}).getByRole("searchbox")).toBeVisible();
   await search.fill("app-42");
   await expect.poll(ids).toEqual(["APP-42"]);
   await expect(page.getByText("Showing 1 of 1 applications")).toBeVisible();
@@ -810,7 +910,7 @@ test("job ID and title search combines with filters, clears and stays read-only 
   await page.getByRole("button",{name:"Clear search",exact:true}).click();
   await expect(page.locator(".job-row")).toHaveCount(1);
   await page.getByRole("button",{name:/^Jobs 3/}).click();
-  await expect(company).toHaveValue("Synthetic search co");
+  await expect(company).toHaveText("Synthetic search co");
   await expect(page.locator(".job-row")).toHaveCount(2);
   await search.fill("j0326-2054");
   await expect.poll(ids).toEqual(["J0326-2054"]);
@@ -828,7 +928,10 @@ test("job ID and title search combines with filters, clears and stays read-only 
   expect(bounds.height).toBeGreaterThanOrEqual(32);
   await search.fill(" FULL stack ");
   await expect(page.locator(".job-row")).toHaveCount(0);
-  await company.selectOption("");
+  const [mobileSearch, mobileCompany] = [await box(page.locator(".search")), await box(company)];
+  expect(mobileSearch.y + mobileSearch.height).toBeLessThanOrEqual(mobileCompany.y);
+  expect(mobileCompany.height).toBeGreaterThanOrEqual(44);
+  await pick(page,"Company","All companies");
   await expect.poll(ids).toEqual(["200694895-1052"]);
   await page.screenshot({path:path.join(screenshots,"search-mobile.png"),animations:"disabled"});
   await clear.click();
@@ -875,8 +978,8 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await expect(page.locator(".hidden-companies li")).toHaveText([/Synthetic hidden viewer co\s*1 opening hidden/]);
   await expect(page.getByRole("button",{name:/^Show /})).toHaveCount(0);
   await expect(page.locator('[data-job-id="viewer-hidden"]')).toHaveCount(0);
-  await expect(page.getByRole("combobox",{name:"Company",exact:true}).locator("option")).toHaveText(["All companies","Synthetic fixture"]);
-  await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
+  await expectOptions(page,"Company",["All companies","Synthetic fixture"]);
+  await pick(page,"Company","Synthetic fixture");
   await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("  VIEWER-fixture ");
   await expect(page.locator(".job-row")).toHaveCount(1);
   await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("C#");

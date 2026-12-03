@@ -5,6 +5,9 @@ import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTi
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
 import { companyHideKey, currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "./filters";
+import { StatsDisplay } from "./components/StatsDisplay";
+import { ChoiceSelect, OptionPicker } from "./components/OptionPicker";
+import { ChevronIcon, HideIcon, SearchIcon, SparkIcon, ThemeIcon } from "./components/icons";
 import "./style.css";
 
 type Job = {
@@ -26,24 +29,11 @@ function formatTime(value?: string | Timestamp | null) {
   const date = typeof value === "string" ? new Date(value) : value.toDate();
   return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" }).format(date) + " IST";
 }
-function Counter({ value }: { value: number }) {
-  const [shown, setShown] = useState(value);
-  const prior = useRef(value);
-  useEffect(() => {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { setShown(value); return; }
-    let frame = 0;
-    const from = prior.current, start = performance.now();
-    const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / 400);
-      setShown(Math.round(from + (value - from) * (1 - (1 - p) ** 3)));
-      if (p < 1) frame = requestAnimationFrame(tick);
-      else prior.current = value;
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [value]);
-  return <>{shown}</>;
-}
+const openingsLabel = (count: number) => `${count} ${count === 1 ? "opening" : "openings"}`;
+const postedChoices = [
+  { value: "0", label: "Any time" }, { value: "1", label: "Today (IST)" },
+  { value: "7", label: "Last 7 days" }, { value: "30", label: "Last 30 days" },
+];
 function App() {
   const [connection, setConnection] = useState<Connection>();
   const [user, setUser] = useState<User | null>(null);
@@ -68,14 +58,15 @@ function App() {
   const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> }>();
   const [day, setDay] = useState(today);
   const searchInput = useRef<HTMLInputElement>(null);
-  const companySelect = useRef<HTMLSelectElement>(null);
+  const companySelect = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (filters.company && companyHides.some(hide => hide.company === filters.company)) setFilters(f => ({ ...f, company: "" }));
   }, [filters.company, companyHides]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key === "/" && !(event.target instanceof HTMLInputElement)
-          && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement)) {
+          && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLSelectElement)
+          && !(event.target instanceof Element && event.target.closest('[role="combobox"], [role="listbox"]'))) {
         event.preventDefault(); searchInput.current?.focus();
       }
     };
@@ -332,7 +323,7 @@ function App() {
   const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
   return <div className="shell">
     <header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/job-radar.svg" alt="" width="36" height="36"/>Job Radar<span className="brand-note">A LITTLE CLOSER.</span></a>
-      <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme">◐</button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
+      <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme"><ThemeIcon width={18} height={18}/></button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
     </header>
     {!user ? <main className="sign-in">
       <span className="eyebrow"><span className="dot"/> YOUR NEXT CHAPTER</span>
@@ -352,58 +343,58 @@ function App() {
           <span className="sync-state" role="status">{workspaceError ? "Workspace access unavailable" : loading ? "Connecting to your private workspace…" : !workspaceReady ? "Workspace setup needs the first tracker sync" : meta.refreshMode === "cloud" ? "Daily around 9:00 AM IST · manual runs need GitHub sign-in" : meta.refreshState === "running" ? "Tracker is searching official portals…" : waiting ? "Waiting for the tracker on your PC" : meta.refreshState === "failed" ? "Refresh failed. Restart the tracker on your PC and try again." : "Last refreshed " + formatTime(meta.lastRefreshed)}</span></div>
       </section>
       {workspaceError ? <section className="error" role="alert">{workspaceError}<button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></section>
-        : loading ? <div className="skeletons" aria-label="Loading openings">{[1,2,3].map(n => <div key={n}/>)}</div>
+        : loading ? <div className="skeletons" aria-label="Loading openings" aria-busy="true">{[1,2,3].map(n => <div key={n} className="skeleton-row"><span className="sk-logo"/><span className="sk-lines"><span/><span/><span/></span><span className="sk-block"/><span className="sk-block"/></div>)}</div>
         : !workspaceReady ? <section className="empty" role="status"><div><strong>Workspace setup is not finished.</strong><p>The first tracker sync has not completed. No job counts are available yet.</p><button className="quiet" onClick={() => setWorkspaceAttempt(n => n + 1)}>Retry workspace</button></div></section> : null}
       {error && <div className="error" role="alert">{error}<button className="quiet" onClick={() => setError("")}>Dismiss</button></div>}
       {workspaceReady && <>
-      <section className="stats" aria-label="Your search at a glance">
-        <div><span>OPEN POSSIBILITIES</span><strong><Counter value={open.length}/><i>↗</i></strong><small>Verified. In India. Ready for you.</small></div>
-        <div><span>NEW TODAY</span><strong className="accent"><Counter value={open.filter(isNew).length}/><i>✦</i></strong><small>A fresh start for your shortlist.</small></div>
-        <div><span>APPLICATIONS SENT</span><strong key={applied.length} className="bump"><Counter value={applied.length}/><i>↗</i></strong><small>Every application is a step forward.</small></div>
-      </section>
+      <StatsDisplay label="Your search at a glance" stats={[
+        { label: "OPEN POSSIBILITIES", value: open.length, note: "Verified. In India. Ready for you." },
+        { label: "NEW TODAY", value: open.filter(isNew).length, note: "A fresh start for your shortlist.", accent: true },
+        { label: "APPLICATIONS SENT", value: applied.length, note: "Every application is a step forward.", bumpKey: applied.length },
+      ]}/>
       <div className="workspace-bar"><nav className="tabs" aria-label="Job views">
         <button aria-pressed={tab === "jobs"} className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
         <button aria-pressed={tab === "applied"} className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{directApplied.length}</span></button>
         <button aria-pressed={tab === "referral"} className={tab === "referral" ? "active" : ""} onClick={() => setTab("referral")}>Referral applied <span>{referralApplied.length}</span></button>
-      </nav><div className="search-field" role="search"><label htmlFor="job-search">Search job ID or title</label>
-        <div className="search"><span aria-hidden="true">⌕</span><input id="job-search" ref={searchInput} type="search" autoComplete="off" spellCheck={false}
-          placeholder="e.g. J0326-2054 or Backend Engineer" title="Partial, case-insensitive match on job ID or title. Company, location and skills also match."
-          value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && search) { e.preventDefault(); setSearch(""); } }}/>
-          {search ? <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setSearch(""); searchInput.current?.focus(); }}>×</button> : <kbd aria-hidden="true">/</kbd>}</div></div></div>
+      </nav></div>
       <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Remove listing hides a row from this workspace's Jobs view without marking the employer's opening closed or deleting your history. Undo is available after removal. Hide next to Company keeps that company out of Jobs until you show it again from Hidden companies.</p>
-      {tab === "jobs" && <>
-        <div className="job-filters" role="group" aria-label="Filter jobs">
-          <div className="company-filter"><label htmlFor="company-filter">Company</label><div className="company-control">
-            <select id="company-filter" ref={companySelect} value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
-              <option value="">All companies</option>{companies.map(company => <option key={company}>{company}</option>)}
-            </select>
+      <div className={"job-filters" + (tab === "jobs" ? "" : " search-only")} role="group" aria-label={tab === "jobs" ? "Search and filter jobs" : "Search applications"}>
+        <div className="search-field" role="search"><label htmlFor="job-search">Search job ID or title</label>
+          <div className="search"><SearchIcon className="search-icon"/><input id="job-search" ref={searchInput} type="search" autoComplete="off" spellCheck={false}
+            placeholder="e.g. J0326-2054 or Backend Engineer" title="Partial, case-insensitive match on job ID or title. Company, location and skills also match."
+            value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && search) { e.preventDefault(); setSearch(""); } }}/>
+            {search ? <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setSearch(""); searchInput.current?.focus(); }}>×</button> : <kbd aria-hidden="true">/</kbd>}</div></div>
+        {tab === "jobs" && <>
+          <div className="filter-field company-filter"><span className="filter-label" id="company-label">Company</span><div className="company-control">
+            <OptionPicker labelId="company-label" name="Company" triggerRef={companySelect} value={filters.company} onChange={company => setFilters(f => ({ ...f, company }))}
+              allLabel="All companies" allMeta={openingsLabel(open.length)} searchLabel="Search companies" placeholder="Search companies…" emptyText="No companies match"
+              options={companies.map(company => ({ value: company, label: company, meta: openingsLabel(open.filter(j => j.company === company).length) }))}/>
             {canEdit && <button type="button" className="hide-company" disabled={!filters.company || companyBusy} onClick={() => hideCompany(filters.company)}
               aria-label={filters.company ? `Hide ${filters.company} from Jobs` : "Hide company (choose a company first)"}
-              title={filters.company ? `Hide ${filters.company} from Jobs until you show it again. Applications and removed listings stay unchanged.` : "Choose a company to hide it from Jobs"}>Hide</button>}
+              title={filters.company ? `Hide ${filters.company} from Jobs until you show it again. Applications and removed listings stay unchanged.` : "Choose a company to hide it from Jobs"}><HideIcon/>Hide</button>}
           </div></div>
-          <label><span>Location</span><select value={filters.location} onChange={e => setFilters(f => ({ ...f, location: e.target.value }))}>
-            <option value="">All locations</option>{locations.map(location => <option key={location}>{location}</option>)}
-          </select></label>
-          <label><span>Posted</span><select value={filters.postedDays} onChange={e => setFilters(f => ({ ...f, postedDays: Number(e.target.value) }))}>
-            <option value={0}>Any time</option><option value={1}>Today (IST)</option>
-            <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
-          </select></label>
+          <div className="filter-field location-filter"><span className="filter-label" id="location-label">Location</span>
+            <OptionPicker labelId="location-label" name="Location" value={filters.location} onChange={location => setFilters(f => ({ ...f, location }))}
+              allLabel="All locations" allMeta={openingsLabel(open.length)} searchLabel="Search locations" placeholder="Search locations…" emptyText="No locations match"
+              options={locations.map(location => ({ value: location, label: location, meta: openingsLabel(open.filter(j => jobLocations(j.location).includes(location)).length) }))}/></div>
+          <div className="filter-field posted-filter"><span className="filter-label" id="posted-label">Posted</span>
+            <ChoiceSelect labelId="posted-label" options={postedChoices} value={String(filters.postedDays)} onChange={value => setFilters(f => ({ ...f, postedDays: Number(value) }))}/></div>
           <button className="quiet reset-filters" disabled={!hasFilters && !search} onClick={() => { setFilters(emptyFilters()); setSearch(""); }}>Reset filters</button>
           {hiddenList.length > 0 && <details className="hidden-companies">
-            <summary>Hidden companies <span className="count">{hiddenList.length}</span></summary>
+            <summary><HideIcon/>Hidden companies <span className="count">{hiddenList.length}</span><ChevronIcon className="summary-chevron"/></summary>
             <ul aria-label="Hidden companies">{hiddenList.map(hide => {
               const count = listed.filter(j => j.company === hide.company).length;
-              return <li key={hide.key}><span className="hidden-name">{hide.company}</span><small>{count} {count === 1 ? "opening" : "openings"} hidden</small>
+              return <li key={hide.key}><span className="company-logo" aria-hidden="true">{hide.company.slice(0, 1)}</span><span className="hidden-text"><span className="hidden-name">{hide.company}</span><small>{openingsLabel(count)} hidden</small></span>
                 {canEdit && <button type="button" className="show-company" disabled={companyBusy} aria-label={`Show ${hide.company} in Jobs`} onClick={() => showCompany(hide)}>Show</button>}</li>;
             })}</ul>
           </details>}
-        </div>
-        <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings{hiddenOpenings ? ` · ${hiddenOpenings} from hidden companies not shown` : ""}</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>
-      </>}
+        </>}
+      </div>
+      {tab === "jobs" && <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings{hiddenOpenings ? ` · ${hiddenOpenings} from hidden companies not shown` : ""}</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>}
       {tab !== "jobs" && searching && <div className="filter-summary"><span role="status">Showing {sections[0][1].length} of {tabApplications.length} applications</span></div>}
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>
           <div className="section-title"><div><h2>{title}{title === "New openings for today" && <span className="new-indicator"/>}<span className="count">{rows.length}</span></h2><p>{subtitle}</p></div><span className="section-index">0{section + 1}</span></div>
-          {!rows.length ? <div className="empty"><span>✧</span><div><strong>{filtered ? "No matches in this section." : tab !== "jobs" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
+          {!rows.length ? <div className="empty"><span className="empty-icon">{filtered ? <SearchIcon/> : <SparkIcon/>}</span><div><strong>{filtered ? "No matches in this section." : tab !== "jobs" ? "Your first next step belongs here." : title === "New openings for today" ? "You're all caught up." : "Nothing in this shortlist just yet."}</strong><p>{filtered ? "Try another filter or search, or reset filters to see all openings." : title === "New openings for today" ? "Newly discovered roles will land here. Last checked: " + formatTime(meta.lastRefreshed) : "Your existing openings are always here when you're ready."}</p></div></div> :
           <div className="job-table" role="table" aria-label={title}><div className={"table-head " + (tab !== "jobs" ? "applied-grid" : "")} role="row"><span role="columnheader">OPPORTUNITY</span><span role="columnheader">LOCATION & EXPERIENCE</span><span role="columnheader">{tab !== "jobs" ? "APPLICATION" : "POSTED / DISCOVERED"}</span><span role="columnheader">APPLY / TRACK</span></div>
             {rows.map((job, index) => {
               const application = applications[job.id];

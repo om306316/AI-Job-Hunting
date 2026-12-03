@@ -1,0 +1,44 @@
+# Third-party notices
+
+## assistant-ui/tool-ui
+
+`src/components/StatsDisplay.tsx` and the option rows in `src/components/OptionPicker.tsx`
+(with their `.stats` and `.picker-option` styles in `src/style.css`) are adapted from
+[assistant-ui/tool-ui](https://github.com/assistant-ui/tool-ui) at commit
+`49a870286facdbf28160cd647f0d337ebdc9b275`:
+
+- `apps/www/components/tool-ui/stats-display/stats-display.tsx` (card layout, hairline dividers, staggered entry)
+- `apps/www/components/tool-ui/option-list/option-list.tsx` (selection indicator, row highlight, label/meta layout)
+
+Only these layout and interaction patterns were reimplemented for this site's React and CSS tokens.
+The upstream repository is archived (read-only) and is not installed as a dependency, so this site
+does not receive upstream updates or fixes for the adapted code.
+
+```text
+MIT License
+
+Copyright (c) 2025 AgentbaseAI Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Runtime libraries
+
+The searchable pickers use `cmdk`, `@radix-ui/react-popover` and `@radix-ui/react-select`
+(all MIT licensed), installed from npm and listed in `package.json`.

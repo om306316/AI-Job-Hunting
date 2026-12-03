@@ -922,6 +922,20 @@ removed listings. Both actions offer Undo. Read-only viewers see the same
 filtered Jobs and the hidden list but cannot hide or show companies. Tracker
 sync never writes `companyHides`; monitoring and notifications are unaffected.
 
+The search box and filters share one toolbar. Search comes first: on desktop it
+sits immediately left of a compact Company selector, followed by Hide, Location,
+Posted and Reset. On mobile they stack in that order. On Applied and Referral
+applied, the toolbar shows search only. Company and Location open bounded,
+viewport-aware popups with their own search box. They support ArrowUp/Down,
+Enter, typeahead, Escape (returns to the selector) and Tab (moves on). Long
+company names are truncated in the selector but shown in full in its tooltip and
+list. Posted is a short fixed list. The pickers use `@radix-ui/react-popover`,
+`@radix-ui/react-select` and `cmdk` (all MIT). The summary cards and option rows
+are adapted from the archived MIT-licensed
+[assistant-ui/tool-ui](https://github.com/assistant-ui/tool-ui); see
+[`site/THIRD_PARTY_NOTICES.md`](site/THIRD_PARTY_NOTICES.md). Animations are
+short and are disabled under `prefers-reduced-motion`.
+
 ### Configure and deploy a dedicated free project
 
 Use a **new Firebase Spark project**, not an existing app's database/ruleset.
