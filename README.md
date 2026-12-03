@@ -907,6 +907,21 @@ see the same filtered openings but cannot dismiss or restore them. Dismissals
 are user-owned and never written by tracker sync. Loading them adds one small
 collection listener (minimum one read when empty), without extra refresh writes.
 
+**Hide** sits immediately right of the Company filter (owner only; disabled
+while All companies is selected). It keeps the selected company out of Jobs —
+current and future listings, counts and the Company/Location choices — until
+**Show** is pressed in the compact **Hidden companies** list, which also says how
+many openings each hidden company currently has. Hiding resets Company to All
+companies but keeps search, Location and Posted. The preference is one
+`companyHides/{sha256(company name)}` record with the name and a server
+timestamp; rules require that exact content key so names containing `/` work
+and duplicates cannot exist. It is applied only when rendering Jobs: no job,
+discovery, application or dismissal records change, Applied/Referral history
+stays visible, and showing a company again does not restore individually
+removed listings. Both actions offer Undo. Read-only viewers see the same
+filtered Jobs and the hidden list but cannot hide or show companies. Tracker
+sync never writes `companyHides`; monitoring and notifications are unaffected.
+
 ### Configure and deploy a dedicated free project
 
 Use a **new Firebase Spark project**, not an existing app's database/ruleset.

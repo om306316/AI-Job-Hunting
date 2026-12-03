@@ -1,6 +1,7 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { initializeTestEnvironment, assertFails, assertSucceeds } from "@firebase/rules-unit-testing";
 import { collection, deleteDoc, doc, getDoc, getDocs, setDoc, serverTimestamp } from "firebase/firestore";
 let env;
@@ -28,6 +29,7 @@ test("unauthenticated, other accounts and unverified emails cannot read jobs/his
     await assertFails(getDocs(collection(db,"trackerJobs")));
     await assertFails(getDocs(collection(db,"applications")));
     await assertFails(getDocs(collection(db,"openingDismissals")));
+    await assertFails(getDocs(collection(db,"companyHides")));
     await assertFails(getDoc(doc(db,"privateConfig","owner")));
   }
   await assertSucceeds(getDoc(doc(owner(),"trackerJobs","one")));
@@ -101,9 +103,37 @@ test("owner can dismiss only existing openings with server timestamps and undo w
   assert.equal((await getDoc(ref)).exists(),false);
   assert.deepEqual((await getDoc(doc(db,"trackerJobs","one"))).data(),original);
 });
+test("owner can hide a company only under its content key with a server timestamp, and undo it", async () => {
+  const key = company => createHash("sha256").update(company,"utf8").digest("hex");
+  const db = owner(), ref = doc(db,"companyHides",key("Synthetic Co"));
+  const job = (await getDoc(doc(db,"trackerJobs","one"))).data();
+  await assertSucceeds(setDoc(ref,{company:"Synthetic Co",hiddenAt:serverTimestamp()}));
+  assert.ok((await getDoc(ref)).data().hiddenAt.toMillis() > 0);
+  await assertSucceeds(setDoc(doc(db,"companyHides",key("Zoho Café / R&D")),{company:"Zoho Café / R&D",hiddenAt:serverTimestamp()}));
+  for (const [id,data] of [
+    [key("Other Co"),{company:"Synthetic Co",hiddenAt:serverTimestamp()}],
+    [key("Synthetic Co").toUpperCase(),{company:"Synthetic Co",hiddenAt:serverTimestamp()}],
+    ["Synthetic Co",{company:"Synthetic Co",hiddenAt:serverTimestamp()}],
+    [key("Synthetic Co"),{company:"Synthetic Co",hiddenAt:new Date(0)}],
+    [key("Synthetic Co"),{company:"Synthetic Co"}],
+    [key("Synthetic Co"),{company:"Synthetic Co",hiddenAt:serverTimestamp(),jobs:["one"]}],
+    [key(""),{company:"",hiddenAt:serverTimestamp()}],
+    [key("x".repeat(201)),{company:"x".repeat(201),hiddenAt:serverTimestamp()}],
+  ]) await assertFails(setDoc(doc(db,"companyHides",id),data));
+  await assertFails(setDoc(doc(db,"companyHides",key("42")),{company:42,hiddenAt:serverTimestamp()}));
+  const viewer = owner("viewer@example.com");
+  await assertSucceeds(getDocs(collection(viewer,"companyHides")));
+  for (const denied of [viewer, owner("other@example.com"), owner("owner@example.com",false), env.unauthenticatedContext().firestore()]) {
+    await assertFails(setDoc(doc(denied,"companyHides",key("Synthetic Co")),{company:"Synthetic Co",hiddenAt:serverTimestamp()}));
+    await assertFails(deleteDoc(doc(denied,"companyHides",key("Synthetic Co"))));
+  }
+  await assertSucceeds(deleteDoc(ref));
+  assert.equal((await getDoc(ref)).exists(),false);
+  assert.deepEqual((await getDoc(doc(db,"trackerJobs","one"))).data(),job);
+});
 test("exact verified Google viewer can read workspace but cannot edit, refresh or enroll anyone", async () => {
   const db = owner("viewer@example.com");
-  for (const name of ["trackerJobs","trackerMeta","applications","openingDismissals"]) {
+  for (const name of ["trackerJobs","trackerMeta","applications","openingDismissals","companyHides"]) {
     await assertSucceeds(getDocs(collection(db,name)));
   }
   await assertSucceeds(getDoc(doc(db,"refreshRequests","current")));
@@ -115,6 +145,7 @@ test("exact verified Google viewer can read workspace but cannot edit, refresh o
     ["refreshRequests","current",{requestedAt:serverTimestamp()}],
     ["trackerJobs","one",{title:"forged"}],
     ["openingDismissals","one",{dismissedAt:serverTimestamp()}],
+    ["companyHides",createHash("sha256").update("Synthetic Co").digest("hex"),{company:"Synthetic Co",hiddenAt:serverTimestamp()}],
     ["trackerMeta","status",{complete:999}],
     ["privateConfig","viewers",{emails:["other@example.com"]}],
     ["privateConfig","owner",{email:"viewer@example.com"}],

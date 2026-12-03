@@ -57,6 +57,17 @@ service cloud.firestore {
         && request.resource.data.dismissedAt == request.time;
       allow delete: if owner();
     }
+    match /companyHides/{key} {
+      allow read: if reader();
+      allow create, update: if owner()
+        && request.resource.data.keys().hasOnly(['company', 'hiddenAt'])
+        && request.resource.data.company is string
+        && request.resource.data.company.size() > 0
+        && request.resource.data.company.size() <= 200
+        && key == hashing.sha256(request.resource.data.company).toHexString().lower()
+        && request.resource.data.hiddenAt == request.time;
+      allow delete: if owner();
+    }
     match /refreshRequests/current {
       allow read: if reader();
       allow create, update: if owner()

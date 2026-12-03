@@ -4,7 +4,7 @@ import { GoogleAuthProvider, onAuthStateChanged, signInWithCredential, signInWit
 import { collection, deleteDoc, doc, onSnapshot, query, runTransaction, serverTimestamp, setDoc, where, type Timestamp } from "firebase/firestore";
 import { connect, type Connection } from "./firebase";
 import { newestFirst, openingDate } from "./dates";
-import { currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "./filters";
+import { companyHideKey, currentOpening, emptyFilters, indiaDay, jobLocations, matchesJobFilters, matchesJobSearch } from "./filters";
 import "./style.css";
 
 type Job = {
@@ -17,6 +17,7 @@ type Method = "direct" | "referral" | "both";
 type Application = { applied: boolean; appliedAt: Timestamp | null; rejectionReceived: boolean; rejectedAt: Timestamp | null; method?: Method };
 const methodOf = (application?: Application): Method => application?.method || "direct";
 const methodLabel = (method: Method) => method === "both" ? "Both" : method === "referral" ? "Referral applied" : "Applied";
+type CompanyHide = { key: string; company: string };
 type Meta = { lastRefreshed?: string; complete?: number; companies?: number; limitations?: string[]; refreshState?: string; lastRequest?: string; refreshMode?: string; manualRefreshUrl?: string };
 const emptyApplication = (): Application => ({ applied: false, appliedAt: null, rejectionReceived: false, rejectedAt: null });
 const today = () => indiaDay();
@@ -51,6 +52,8 @@ function App() {
   const [jobs, setJobs] = useState<Job[]>([]);
   const [applications, setApplications] = useState<Record<string, Application>>({});
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const [companyHides, setCompanyHides] = useState<CompanyHide[]>([]);
+  const [companyBusy, setCompanyBusy] = useState(false);
   const [meta, setMeta] = useState<Meta>({});
   const [requested, setRequested] = useState<Timestamp | null>(null);
   const [tab, setTab] = useState<"jobs" | "applied" | "referral">("jobs");
@@ -65,6 +68,10 @@ function App() {
   const [toast, setToast] = useState<{ text: string; undo?: () => Promise<void> }>();
   const [day, setDay] = useState(today);
   const searchInput = useRef<HTMLInputElement>(null);
+  const companySelect = useRef<HTMLSelectElement>(null);
+  useEffect(() => {
+    if (filters.company && companyHides.some(hide => hide.company === filters.company)) setFilters(f => ({ ...f, company: "" }));
+  }, [filters.company, companyHides]);
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (event.key === "/" && !(event.target instanceof HTMLInputElement)
@@ -89,13 +96,13 @@ function App() {
     return () => { disposed = true; stop?.(); };
   }, []);
   useEffect(() => {
-    setJobs([]); setApplications({}); setDismissed(new Set()); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setToast(undefined); setLoading(true); setWorkspaceError("");
+    setJobs([]); setApplications({}); setDismissed(new Set()); setCompanyHides([]); setMeta({}); setRequested(null); setCanEdit(false); setError(""); setToast(undefined); setLoading(true); setWorkspaceError("");
     if (!user || !connection) return;
     const confirmed = new Set<string>();
     let readFailed = false, disposed = false;
     const ready = (name: string, fromCache: boolean) => {
       if (!fromCache) confirmed.add(name);
-      if (!disposed && !readFailed && confirmed.size === 6) setLoading(false);
+      if (!disposed && !readFailed && confirmed.size === 7) setLoading(false);
     };
     const failed = (e: Error) => {
       if (disposed) return;
@@ -144,6 +151,11 @@ function App() {
       onSnapshot(collection(connection.db, "openingDismissals"), { includeMetadataChanges: true }, snapshot => {
         setDismissed(new Set(snapshot.docs.map(d => d.id)));
         ready("dismissals", snapshot.metadata.fromCache);
+      }, failed),
+      onSnapshot(collection(connection.db, "companyHides"), { includeMetadataChanges: true }, snapshot => {
+        setCompanyHides(snapshot.docs.map(d => ({ key: d.id, company: d.data().company }))
+          .filter((hide): hide is CompanyHide => typeof hide.company === "string" && !!hide.company));
+        ready("companyHides", snapshot.metadata.fromCache);
       }, failed),
       onSnapshot(doc(connection.db, "trackerMeta", "status"), { includeMetadataChanges: true }, snapshot => {
         const data = snapshot.data() || {};
@@ -249,6 +261,38 @@ function App() {
     } catch (e) { setError("Could not remove opening: " + (e as Error).message); }
     finally { setPending(s => { const next = new Set(s); next.delete(job.id); return next; }); }
   }
+  // A workspace preference applied at render time: job, application and dismissal records are never touched.
+  async function hideCompany(company: string) {
+    if (!canEdit) { setError("Only the workspace owner can hide a company."); return; }
+    if (!connection || !company || companyBusy) return;
+    setCompanyBusy(true);
+    try {
+      const ref = doc(connection.db, "companyHides", await companyHideKey(company));
+      await setDoc(ref, { company, hiddenAt: serverTimestamp() });
+      setFilters(f => f.company === company ? { ...f, company: "" } : f);
+      companySelect.current?.focus();
+      setToast({ text: `${company} hidden from Jobs. Applications and removed listings are unchanged.`, undo: async () => {
+        await deleteDoc(ref);
+        setToast({ text: `${company} is back in Jobs.` });
+      } });
+    } catch (e) { setError("Could not hide company: " + (e as Error).message); }
+    finally { setCompanyBusy(false); }
+  }
+  async function showCompany(hide: CompanyHide) {
+    if (!canEdit) { setError("Only the workspace owner can show a hidden company."); return; }
+    if (!connection || companyBusy) return;
+    const ref = doc(connection.db, "companyHides", hide.key);
+    setCompanyBusy(true);
+    try {
+      await deleteDoc(ref);
+      companySelect.current?.focus();
+      setToast({ text: `${hide.company} is back in Jobs. Individually removed listings stay removed.`, undo: async () => {
+        await setDoc(ref, { company: hide.company, hiddenAt: serverTimestamp() });
+        setToast({ text: `${hide.company} hidden from Jobs again.` });
+      } });
+    } catch (e) { setError("Could not show company: " + (e as Error).message); }
+    finally { setCompanyBusy(false); }
+  }
   async function refresh() {
     if (!canEdit) { setError("Only the workspace owner can request a refresh."); return; }
     if (!connection) return;
@@ -259,7 +303,11 @@ function App() {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     document.documentElement.dataset.theme = next; localStorage.setItem("opening-theme", next);
   }
-  const open = jobs.filter(j => currentOpening(j) && !j.closed && !applications[j.id]?.applied && !dismissed.has(j.id));
+  const hiddenCompanies = new Set(companyHides.map(hide => hide.company));
+  const listed = jobs.filter(j => currentOpening(j) && !j.closed && !applications[j.id]?.applied && !dismissed.has(j.id));
+  const open = listed.filter(j => !hiddenCompanies.has(j.company));
+  const hiddenOpenings = listed.length - open.length;
+  const hiddenList = [...companyHides].sort((a, b) => a.company.localeCompare(b.company));
   const applied = jobs.filter(j => applications[j.id]?.applied);
   const directApplied = applied.filter(j => methodOf(applications[j.id]) !== "referral");
   const referralApplied = applied.filter(j => methodOf(applications[j.id]) !== "direct");
@@ -268,7 +316,7 @@ function App() {
   const matches = (j: Job) => matchesJobSearch(j, search);
   const filteredOpen = open.filter(j => matches(j) && matchesJobFilters(j, filters, day));
   const tabApplications = tab === "applied" ? directApplied : referralApplied;
-  const companies = [...new Set([...open.map(j => j.company), filters.company].filter(Boolean))].sort((a,b) => a.localeCompare(b));
+  const companies = [...new Set([...open.map(j => j.company), filters.company].filter(company => company && !hiddenCompanies.has(company)))].sort((a,b) => a.localeCompare(b));
   const locations = [...new Set([...open.flatMap(j => jobLocations(j.location)), filters.location].filter(Boolean))].sort((a,b) => a.localeCompare(b));
   const hasFilters = !!(filters.company || filters.location || filters.postedDays);
   const filtered = searching || (tab === "jobs" && hasFilters);
@@ -322,12 +370,17 @@ function App() {
           placeholder="e.g. J0326-2054 or Backend Engineer" title="Partial, case-insensitive match on job ID or title. Company, location and skills also match."
           value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => { if (e.key === "Escape" && search) { e.preventDefault(); setSearch(""); } }}/>
           {search ? <button type="button" className="search-clear" aria-label="Clear search" onClick={() => { setSearch(""); searchInput.current?.focus(); }}>×</button> : <kbd aria-hidden="true">/</kbd>}</div></div></div>
-      <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Remove listing hides a row from this workspace's Jobs view without marking the employer's opening closed or deleting your history. Undo is available after removal.</p>
+      <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Remove listing hides a row from this workspace's Jobs view without marking the employer's opening closed or deleting your history. Undo is available after removal. Hide next to Company keeps that company out of Jobs until you show it again from Hidden companies.</p>
       {tab === "jobs" && <>
         <div className="job-filters" role="group" aria-label="Filter jobs">
-          <label><span>Company</span><select value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
-            <option value="">All companies</option>{companies.map(company => <option key={company}>{company}</option>)}
-          </select></label>
+          <div className="company-filter"><label htmlFor="company-filter">Company</label><div className="company-control">
+            <select id="company-filter" ref={companySelect} value={filters.company} onChange={e => setFilters(f => ({ ...f, company: e.target.value }))}>
+              <option value="">All companies</option>{companies.map(company => <option key={company}>{company}</option>)}
+            </select>
+            {canEdit && <button type="button" className="hide-company" disabled={!filters.company || companyBusy} onClick={() => hideCompany(filters.company)}
+              aria-label={filters.company ? `Hide ${filters.company} from Jobs` : "Hide company (choose a company first)"}
+              title={filters.company ? `Hide ${filters.company} from Jobs until you show it again. Applications and removed listings stay unchanged.` : "Choose a company to hide it from Jobs"}>Hide</button>}
+          </div></div>
           <label><span>Location</span><select value={filters.location} onChange={e => setFilters(f => ({ ...f, location: e.target.value }))}>
             <option value="">All locations</option>{locations.map(location => <option key={location}>{location}</option>)}
           </select></label>
@@ -336,8 +389,16 @@ function App() {
             <option value={7}>Last 7 days</option><option value={30}>Last 30 days</option>
           </select></label>
           <button className="quiet reset-filters" disabled={!hasFilters && !search} onClick={() => { setFilters(emptyFilters()); setSearch(""); }}>Reset filters</button>
+          {hiddenList.length > 0 && <details className="hidden-companies">
+            <summary>Hidden companies <span className="count">{hiddenList.length}</span></summary>
+            <ul aria-label="Hidden companies">{hiddenList.map(hide => {
+              const count = listed.filter(j => j.company === hide.company).length;
+              return <li key={hide.key}><span className="hidden-name">{hide.company}</span><small>{count} {count === 1 ? "opening" : "openings"} hidden</small>
+                {canEdit && <button type="button" className="show-company" disabled={companyBusy} aria-label={`Show ${hide.company} in Jobs`} onClick={() => showCompany(hide)}>Show</button>}</li>;
+            })}</ul>
+          </details>}
         </div>
-        <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>
+        <div className="filter-summary"><span role="status">Showing {filteredOpen.length} of {open.length} openings{hiddenOpenings ? ` · ${hiddenOpenings} from hidden companies not shown` : ""}</span><span>Posted dates use India Standard Time. Unknown dates are excluded only when a time filter is selected.</span></div>
       </>}
       {tab !== "jobs" && searching && <div className="filter-summary"><span role="status">Showing {sections[0][1].length} of {tabApplications.length} applications</span></div>}
       <div key={tab} className="sections">{sections.map(([title, rows, subtitle], section) => <section key={title} className={"job-section " + (section === 0 && tab === "jobs" ? "new-section" : "")}>

@@ -8,6 +8,12 @@ export const currentOpeningTitle = (title: string): boolean => !/\bdata[\s-]*eng
 export const currentOpening = (job: { title: string; company: string; monitoringRemoved?: boolean }): boolean =>
   job.company !== "Microsoft" && !job.monitoringRemoved && currentOpeningTitle(job.title);
 
+// Firestore rules require companyHides document IDs to equal this lowercase hex SHA-256 of the name.
+export async function companyHideKey(company: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(company));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function indiaDay(timestamp: number = Date.now()): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",

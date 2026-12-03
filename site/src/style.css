@@ -144,6 +144,22 @@ h2 { font-size: 21px; font-weight: 500; letter-spacing: -.5px; margin: 0; displa
 .job-filters label > span { color: var(--cp-text-soft); font: 10px Consolas, monospace; letter-spacing: 1px; text-transform: uppercase; }
 .job-filters select { width: 100%; min-width: 0; min-height: 44px; padding: 10px 8px; border: 1px solid var(--cp-border); border-radius: 10px; background: var(--cp-surface); color: var(--cp-text); font-size: 12px; }
 .job-filters select:focus { border-color: var(--cp-accent); }
+.company-filter { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.company-filter > label { color: var(--cp-text-soft); font: 10px Consolas, monospace; letter-spacing: 1px; text-transform: uppercase; }
+.company-control { display: flex; gap: 8px; min-width: 0; }
+.company-control select { flex: 1; }
+.hide-company { flex: none; min-width: 72px; min-height: 44px; padding: 0 16px; border: 1px solid color-mix(in srgb, var(--cp-dismiss) 75%, var(--cp-border)); border-radius: 10px; background: var(--cp-dismiss-soft); color: var(--cp-dismiss); font-size: 12px; font-weight: 600; }
+.hide-company:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--cp-dismiss); }
+.hide-company:disabled { opacity: .45; cursor: not-allowed; }
+.hidden-companies { grid-column: 1 / -1; min-width: 0; font-size: 12px; }
+.hidden-companies summary { cursor: pointer; width: max-content; max-width: 100%; padding: 6px 0; color: var(--cp-text-soft); font: 10px Consolas, monospace; letter-spacing: 1px; text-transform: uppercase; }
+.hidden-companies summary .count { margin-left: 6px; text-transform: none; }
+.hidden-companies ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.hidden-companies li { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 4px 4px 4px 12px; border: 1px solid var(--cp-border); border-radius: 10px; background: var(--cp-surface); }
+.hidden-name { font-weight: 600; overflow-wrap: anywhere; }
+.hidden-companies small { color: var(--cp-text-muted); font-size: 10px; white-space: nowrap; }
+.show-company { flex: none; min-width: 64px; min-height: 40px; padding: 0 12px; border: 1px solid var(--cp-accent); border-radius: 8px; background: var(--cp-accent-soft); color: var(--cp-accent); font-size: 12px; font-weight: 600; }
+.show-company:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--cp-accent); }
 .reset-filters { align-self: end; min-height: 44px; border: 1px solid var(--cp-border); font-size: 12px; }
 .reset-filters:disabled { cursor: default; }
 .filter-summary { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0 32px; color: var(--cp-text-muted); font-size: 11px; }
@@ -262,6 +278,7 @@ footer summary { cursor: pointer; }
   .search input { font-size: 16px; }
   .search > kbd { display: none; }
   .job-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 16px; gap: 16px 12px; }
+  .company-filter { grid-column: 1 / -1; }
   .section-title p { font-size: 11px; max-width: 275px; }
   h2 { font-size: 19px; gap: 8px; }
   .section-index { display: none; }

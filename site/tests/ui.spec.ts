@@ -1,9 +1,11 @@
 import { test, expect, type Page, type Route } from "@playwright/test";
 import { readFileSync, mkdirSync, existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { currentOpening } from "../src/filters";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
+const hideKey = (company: string) => createHash("sha256").update(company,"utf8").digest("hex");
 const encode = (v: any): any => v === null ? {nullValue:null} : v instanceof Date ? {timestampValue:v.toISOString()} : typeof v === "boolean" ? {booleanValue:v} :
   typeof v === "number" ? {integerValue:String(v)} : Array.isArray(v) ? {arrayValue:{values:v.map(encode)}} : {stringValue:String(v)};
 async function put(collection: string, id: string, data: Record<string,unknown>) {
@@ -15,6 +17,17 @@ async function application(id: string) {
   const response = await fetch(`${base}/applications/${id}`,{headers:{Authorization:"Bearer owner"}});
   if (!response.ok) throw new Error(await response.text());
   return (await response.json()).fields;
+}
+async function stored(collection: string, id: string) {
+  const response = await fetch(`${base}/${collection}/${encodeURIComponent(id)}`,{headers:{Authorization:"Bearer owner"}});
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await response.text());
+  return (await response.json()).fields;
+}
+async function storedIds(collection: string) {
+  const response = await fetch(`${base}/${collection}?pageSize=300`,{headers:{Authorization:"Bearer owner"}});
+  if (!response.ok) throw new Error(await response.text());
+  return ((await response.json()).documents || []).map((d: {name: string}) => d.name.split("/").pop()).sort();
 }
 function statusButton(page: Page, id: string, method: string) {
   const labels: Record<string,string> = {"not-applied":"Not applied",applied:"Applied",referral:"Referral applied",both:"Both"};
@@ -578,6 +591,8 @@ test("company, individual location and posted filters combine with search and re
     await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(0);
     await company.focus();
     await page.keyboard.press("Tab");
+    await expect(page.getByRole("button",{name:"Hide Example fixture from Jobs",exact:true})).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(location).toBeFocused();
     await page.keyboard.press("/");
     await expect(location).toBeFocused();
@@ -600,6 +615,134 @@ test("company, individual location and posted filters combine with search and re
     await expect(page.locator(".job-row")).toHaveCount(8);
     await expect(page.locator('[data-job-id="unknown-posted"]')).toHaveCount(1);
     await expect(page.getByRole("button",{name:"Reset filters",exact:true})).toBeDisabled();
+});
+
+test("Hide beside Company keeps a company out of Jobs until shown, without touching history or removals", async ({page}) => {
+  await fetch(`http://127.0.0.1:8080/emulator/v1/projects/${project}/databases/(default)/documents`, {method:"DELETE"});
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  const fixture = {
+    company:"Synthetic keep co",title:"Backend Engineer",location:"Pune, India",applyUrl:"https://example.com/fixture",
+    experience:"3 years",arrangement:"Unavailable",posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"aligned",
+    fitReasons:[],fitScore:40,skills:[],closed:false,description:"Synthetic company-hide fixture, not a real opening.",
+  };
+  const hidden = {...fixture,company:"Synthetic hide co"};
+  await put("trackerJobs","keep-1",{...fixture,jobId:"keep-1"});
+  await put("trackerJobs","keep-2",{...fixture,jobId:"keep-2",title:"Platform Engineer",location:"Hyderabad, India"});
+  await put("trackerJobs","hide-1",{...hidden,jobId:"hide-1"});
+  await put("trackerJobs","hide-2",{...hidden,jobId:"hide-2",title:"Full Stack Engineer"});
+  for (const id of ["hide-removed","hide-applied","hide-referral"]) await put("trackerJobs",id,{...hidden,jobId:id});
+  await put("openingDismissals","hide-removed",{dismissedAt:new Date("2025-01-03T00:00:00Z")});
+  await put("applications","hide-applied",{applied:true,method:"direct",appliedAt:new Date("2025-01-01T00:00:00Z"),rejectionReceived:false,rejectedAt:null});
+  await put("applications","hide-referral",{applied:true,method:"referral",appliedAt:new Date("2025-01-01T00:00:00Z"),rejectionReceived:true,rejectedAt:new Date("2025-01-02T00:00:00Z")});
+  const before = {
+    applied: await application("hide-applied"), referral: await application("hide-referral"),
+    removed: await stored("openingDismissals","hide-removed"), job: await stored("trackerJobs","hide-1"),
+  };
+  await put("trackerMeta","status",{syncSchema:1,lastRefreshed:"2026-12-01T02:00:00Z",complete:1,companies:1});
+  await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await page.setViewportSize({width:1440,height:1000});
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  const ids = () => page.locator(".job-row").evaluateAll(nodes=>nodes.map(n=>n.getAttribute("data-job-id")).sort());
+  const company = page.getByRole("combobox",{name:"Company",exact:true});
+  const location = page.getByRole("combobox",{name:"Location",exact:true});
+  const search = page.getByRole("searchbox",{name:"Search job ID or title"});
+  const hideButton = page.locator(".hide-company");
+  const toast = page.locator(".toast");
+  const beside = async () => {
+    const [select, button] = [await company.boundingBox(), await hideButton.boundingBox()];
+    if (!select || !button) throw new Error("Company selector or Hide button has no layout bounds");
+    expect(button.x).toBeGreaterThanOrEqual(select.x + select.width);
+    expect(button.x - select.x - select.width).toBeLessThanOrEqual(12);
+    expect(Math.abs(button.y + button.height / 2 - select.y - select.height / 2)).toBeLessThanOrEqual(2);
+    expect(button.height).toBeGreaterThanOrEqual(44);
+  };
+  await expect.poll(ids).toEqual(["hide-1","hide-2","keep-1","keep-2"]);
+  await expect(hideButton).toHaveText("Hide");
+  await expect(page.getByRole("button",{name:"Hide company (choose a company first)",exact:true})).toBeDisabled();
+  await expect(page.locator(".hidden-companies")).toHaveCount(0);
+  await beside();
+  await location.selectOption("Pune, India");
+  await search.fill("engineer");
+  await company.selectOption("Synthetic hide co");
+  await expect.poll(ids).toEqual(["hide-1","hide-2"]);
+  const hideCo = page.getByRole("button",{name:"Hide Synthetic hide co from Jobs",exact:true});
+  await expect(hideCo).toBeEnabled();
+  await hideCo.focus();
+  await page.keyboard.press("Enter");
+  await expect(toast).toContainText("Synthetic hide co hidden from Jobs. Applications and removed listings are unchanged.");
+  await expect(company).toHaveValue("");
+  await expect(company).toBeFocused();
+  await expect(location).toHaveValue("Pune, India");
+  await expect(search).toHaveValue("engineer");
+  await expect.poll(ids).toEqual(["keep-1"]);
+  await expect(company.locator("option")).toHaveText(["All companies","Synthetic keep co"]);
+  await expect(page.getByText("Showing 1 of 2 openings · 2 from hidden companies not shown")).toBeVisible();
+  await expect(page.getByRole("button",{name:/^Jobs 2/})).toBeVisible();
+  const key = hideKey("Synthetic hide co");
+  expect(await storedIds("companyHides")).toEqual([key]);
+  expect((await stored("companyHides",key)).company).toEqual({stringValue:"Synthetic hide co"});
+  expect((await stored("companyHides",key)).hiddenAt.timestampValue).toBeTruthy();
+  await toast.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(toast).toContainText("Synthetic hide co is back in Jobs.");
+  await expect.poll(ids).toEqual(["hide-1","hide-2","keep-1"]);
+  expect(await storedIds("companyHides")).toEqual([]);
+  await company.selectOption("Synthetic hide co");
+  await hideCo.click();
+  await expect.poll(ids).toEqual(["keep-1"]);
+  await page.getByRole("button",{name:"Reset filters",exact:true}).click();
+  await expect.poll(ids).toEqual(["keep-1","keep-2"]);
+  await page.reload();
+  await expect(page.getByRole("button",{name:/^Jobs 2/})).toBeVisible();
+  await expect.poll(ids).toEqual(["keep-1","keep-2"]);
+  await put("trackerJobs","hide-future",{...hidden,jobId:"hide-future",title:"Software Engineer II"});
+  await put("trackerJobs","keep-future",{...fixture,jobId:"keep-future",title:"Software Engineer II"});
+  await expect.poll(ids).toEqual(["keep-1","keep-2","keep-future"]);
+  await search.fill("hide-future");
+  await expect(page.locator(".job-row")).toHaveCount(0);
+  await search.fill("");
+  await page.getByRole("button",{name:/^Applied 1/}).click();
+  await expect.poll(ids).toEqual(["hide-applied"]);
+  await page.getByRole("button",{name:/^Referral applied 1/}).click();
+  await expect.poll(ids).toEqual(["hide-referral"]);
+  await expect(page.locator('[data-job-id="hide-referral"]')).toHaveClass(/rejected/);
+  await page.getByRole("button",{name:/^Jobs 3/}).click();
+  const panel = page.locator(".hidden-companies");
+  await panel.locator("summary").click();
+  await expect(panel.locator("summary")).toContainText("Hidden companies 1");
+  await expect(panel.locator("li")).toHaveText([/Synthetic hide co\s*3 openings hidden\s*Show/]);
+  await company.selectOption("Synthetic keep co");
+  await beside();
+  const screenshots = path.resolve("..",".tracker","screenshots");
+  mkdirSync(screenshots,{recursive:true});
+  await page.locator(".job-filters").evaluate(node=>{ node.scrollIntoView({block:"start"}); scrollBy(0,-24); });
+  await page.screenshot({path:path.join(screenshots,"company-hide-desktop.png"),animations:"disabled"});
+  await page.setViewportSize({width:390,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+  await beside();
+  await page.locator(".job-filters").evaluate(node=>{ node.scrollIntoView({block:"start"}); scrollBy(0,-16); });
+  await page.screenshot({path:path.join(screenshots,"company-hide-mobile.png"),animations:"disabled"});
+  await page.setViewportSize({width:1440,height:1000});
+  await company.selectOption("");
+  await page.getByRole("button",{name:"Show Synthetic hide co in Jobs",exact:true}).click();
+  await expect(toast).toContainText("Synthetic hide co is back in Jobs. Individually removed listings stay removed.");
+  await expect.poll(ids).toEqual(["hide-1","hide-2","hide-future","keep-1","keep-2","keep-future"]);
+  await expect(page.locator(".hidden-companies")).toHaveCount(0);
+  expect(await storedIds("companyHides")).toEqual([]);
+  await toast.getByRole("button",{name:"Undo",exact:true}).click();
+  await expect(toast).toContainText("Synthetic hide co hidden from Jobs again.");
+  await expect.poll(ids).toEqual(["keep-1","keep-2","keep-future"]);
+  await page.locator(".hidden-companies summary").click();
+  await page.getByRole("button",{name:"Show Synthetic hide co in Jobs",exact:true}).click();
+  await expect.poll(ids).toEqual(["hide-1","hide-2","hide-future","keep-1","keep-2","keep-future"]);
+  expect(await storedIds("companyHides")).toEqual([]);
+  expect(await storedIds("openingDismissals")).toEqual(["hide-removed"]);
+  expect(await storedIds("applications")).toEqual(["hide-applied","hide-referral"]);
+  expect(await application("hide-applied")).toEqual(before.applied);
+  expect(await application("hide-referral")).toEqual(before.referral);
+  expect(await stored("openingDismissals","hide-removed")).toEqual(before.removed);
+  expect(await stored("trackerJobs","hide-1")).toEqual(before.job);
 });
 
 test("job ID and title search combines with filters, clears and stays read-only on desktop and mobile", async ({page}) => {
@@ -703,6 +846,13 @@ test("approved viewer can search and filter but has no editing or refresh contro
     posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"strong",fitReasons:[],fitScore:50,
     skills:["C#"],closed:false,description:"Synthetic viewer fixture, not a real opening.",
   });
+  await put("trackerJobs","viewer-hidden",{
+    jobId:"viewer-hidden",company:"Synthetic hidden viewer co",title:"Software Engineer",location:"India",
+    applyUrl:"https://example.com/fixture",experience:"3 years",arrangement:"Unavailable",
+    posted:"Unavailable",foundOn:"2026-12-01",baseline:true,fit:"strong",fitReasons:[],fitScore:50,
+    skills:["C#"],closed:false,description:"Synthetic hidden-company viewer fixture, not a real opening.",
+  });
+  await put("companyHides",hideKey("Synthetic hidden viewer co"),{company:"Synthetic hidden viewer co",hiddenAt:new Date("2025-01-04T00:00:00Z")});
   await put("trackerMeta","status",{lastRefreshed:"2026-12-01T02:00:00Z",refreshMode:"cloud",complete:1,companies:1});
   await page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
   await page.route("http://127.0.0.1:9099/**/accounts:signInWithIdp*", async route => {
@@ -719,6 +869,13 @@ test("approved viewer can search and filter but has no editing or refresh contro
   await expect(page.getByRole("link",{name:/Run refresh on GitHub/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:/Refresh openings/})).toHaveCount(0);
   await expect(page.getByRole("button",{name:"Remove listing",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/^Hide /})).toHaveCount(0);
+  await expect(page.locator(".hide-company")).toHaveCount(0);
+  await page.locator(".hidden-companies summary").click();
+  await expect(page.locator(".hidden-companies li")).toHaveText([/Synthetic hidden viewer co\s*1 opening hidden/]);
+  await expect(page.getByRole("button",{name:/^Show /})).toHaveCount(0);
+  await expect(page.locator('[data-job-id="viewer-hidden"]')).toHaveCount(0);
+  await expect(page.getByRole("combobox",{name:"Company",exact:true}).locator("option")).toHaveText(["All companies","Synthetic fixture"]);
   await page.getByRole("combobox",{name:"Company",exact:true}).selectOption("Synthetic fixture");
   await page.getByRole("searchbox",{name:"Search job ID or title"}).fill("  VIEWER-fixture ");
   await expect(page.locator(".job-row")).toHaveCount(1);
