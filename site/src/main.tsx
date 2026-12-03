@@ -333,10 +333,20 @@ function App() {
     ];
   const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
   const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
+  const quote = dailyQuote(day);
   return <div className="shell">
     <header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/job-radar.svg" alt="" width="36" height="36"/>Job Radar<span className="brand-note">A LITTLE CLOSER.</span></a>
       <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme"><ThemeIcon width={18} height={18}/></button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
     </header>
+    <aside className="daily-quote" aria-labelledby="daily-quote-label" data-day={day}>
+      <span id="daily-quote-label" className="daily-quote-label"><span className="dot"/>Daily encouragement</span>
+      <figure>
+        <blockquote cite={quote.source}><p>{quote.text}</p></blockquote>
+        {quote.author && <figcaption>— {quote.author}, <cite>{quote.source
+          ? <a href={quote.source} target="_blank" rel="noopener noreferrer" title="Read the public-domain source">{quote.work}</a> : quote.work}</cite>
+          {quote.locator && `, ${quote.locator}`}{quote.translator && ` · tr. ${quote.translator}`}</figcaption>}
+      </figure>
+    </aside>
     {!user ? <main className="sign-in">
       <span className="eyebrow"><span className="dot"/> YOUR NEXT CHAPTER</span>
       <h1>Good work deserves<br/><span>a great next move.</span></h1>
@@ -438,11 +448,7 @@ function App() {
       </>}
     </main>}
     <footer>
-      <div className="footer-intro"><span className="footer-tagline"><span className="dot"/> Official sources. Thoughtful matches.</span>
-        <figure className="daily-quote" aria-labelledby="daily-quote-label" data-day={day}>
-          <figcaption id="daily-quote-label">Daily encouragement</figcaption>
-          <p>{dailyQuote(day)}</p>
-        </figure></div>
+      <span className="footer-tagline"><span className="dot"/> Official sources. Thoughtful matches.</span>
       {user && workspaceReady && <details><summary>{meta.complete ?? 0} of {meta.companies ?? 44} portals complete</summary><p>{meta.limitations?.join(" · ") || "Coverage details will appear after sync."}</p><p>Incomplete coverage never means no openings. Last refreshed times use India Standard Time.</p></details>}
     </footer>
     {toast && <div className="toast" role="status"><span>✓</span>{toast.text}{toast.undo && <button onClick={() => toast.undo!().catch(e => setError("Could not undo: " + e.message))}>Undo</button>}<button aria-label="Dismiss notification" onClick={() => setToast(undefined)}>×</button></div>}

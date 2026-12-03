@@ -3,7 +3,7 @@ import { readFileSync, mkdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { currentOpening, indiaDay } from "../src/filters";
-import { dailyQuote } from "../src/quotes";
+import { DAILY_QUOTES, dailyQuote, type DailyQuote } from "../src/quotes";
 const project = "demo-opening-room";
 const base = `http://127.0.0.1:8080/v1/projects/${project}/databases/(default)/documents`;
 const hideKey = (company: string) => createHash("sha256").update(company,"utf8").digest("hex");
@@ -309,7 +309,11 @@ test("Job Radar shares its visible mark with the browser favicon in both themes"
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });
 const emulatorConfig = (page: Page) => page.route("**/config.json", route=>route.fulfill({json:{apiKey:"demo-key",authDomain:`${project}.firebaseapp.com`,projectId:project,emulator:true}}));
-const quoteText = (page: Page) => page.getByRole("figure",{name:"Daily encouragement"}).locator("p");
+const quoteRegion = (page: Page) => page.getByRole("complementary",{name:"Daily encouragement"});
+const quoteText = (page: Page) => quoteRegion(page).locator("blockquote p");
+const attribution = (q: DailyQuote) => `— ${q.author}, ${q.work}${q.locator ? `, ${q.locator}` : ""}${q.translator ? ` · tr. ${q.translator}` : ""}`;
+const istNoon = (day: string) => new Date(`${day}T06:30:00.000Z`);
+const istDaysFrom = (day: string, count: number) => Array.from({length:count},(_,i)=>indiaDay(Date.parse(`${day}T06:30:00.000Z`) + i * 86_400_000));
 test("decorative background stays behind content, never intercepts clicks, overflows or animates under reduced motion", async ({page}) => {
   await emulatorConfig(page);
   await page.goto("/");
@@ -341,25 +345,68 @@ test("decorative background stays behind content, never intercepts clicks, overf
   await page.emulateMedia({reducedMotion:"reduce"});
   expect(await animation()).toBe("none");
 });
-test("daily encouragement sits in the page footer outside main and stays the same across reloads within an IST day", async ({page}) => {
+test("daily encouragement sits under the header above main, not in the footer, attributes sayings and stays the same within an IST day", async ({page}) => {
   await emulatorConfig(page);
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.clock.setFixedTime(new Date("2026-12-02T18:30:00.000Z"));
   await page.goto("/");
+  const region = quoteRegion(page);
+  await expect(region).toBeVisible();
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03").text);
+  const layout = await region.evaluate(aside => {
+    const header = document.querySelector(".topbar")!, main = document.querySelector("main")!;
+    return { insideMain: !!aside.closest("main"), insideFooter: !!aside.closest("footer"),
+      followsHeader: !!(header.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING),
+      precedesMain: !!(aside.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING),
+      top: aside.getBoundingClientRect().top, bottom: aside.getBoundingClientRect().bottom,
+      headerBottom: header.getBoundingClientRect().bottom, mainTop: main.getBoundingClientRect().top };
+  });
+  expect(layout).toMatchObject({insideMain:false, insideFooter:false, followsHeader:true, precedesMain:true});
+  expect(layout.top).toBeGreaterThanOrEqual(layout.headerBottom - 1);
+  expect(layout.bottom).toBeLessThanOrEqual(layout.mainTop + 1);
+  await expect(quoteRegion(page)).toHaveCount(1);
   const footer = page.getByRole("contentinfo");
-  await expect(footer.getByRole("figure",{name:"Daily encouragement"})).toBeVisible();
-  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03"));
-  expect(await page.getByRole("figure",{name:"Daily encouragement"}).evaluate(figure=>figure.closest("main"))).toBeNull();
+  await expect(footer).not.toContainText("Daily encouragement");
+  await expect(footer).not.toContainText(dailyQuote("2026-12-03").text);
   await expect(footer).not.toContainText("portals complete");
   await page.clock.setFixedTime(new Date("2026-12-03T18:29:59.999Z"));
   await page.reload();
-  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03"));
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-03").text);
   await page.clock.setFixedTime(new Date("2026-12-03T18:30:00.000Z"));
   await page.reload();
-  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-04"));
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-04").text);
+  // A famous saying shows its author, work, locator and translator with a link to the public-domain text; an original line shows none.
+  const days = istDaysFrom("2026-12-03", DAILY_QUOTES.length);
+  const sayingDay = days.find(day => dailyQuote(day).author)!, originalDay = days.find(day => !dailyQuote(day).author)!;
+  for (const day of [sayingDay, originalDay]) {
+    await page.clock.setFixedTime(istNoon(day));
+    await page.reload();
+    const quote = dailyQuote(day);
+    await expect(region).toHaveAttribute("data-day",day);
+    await expect(quoteText(page)).toHaveText(quote.text);
+    if (quote.author) {
+      await expect(region.locator("figcaption")).toHaveText(attribution(quote));
+      const link = region.getByRole("link",{name:quote.work});
+      await expect(link).toHaveAttribute("href",quote.source!);
+      await expect(link).toHaveAttribute("target","_blank");
+      await expect(link).toHaveAttribute("rel","noopener noreferrer");
+      await expect(region.locator("blockquote")).toHaveAttribute("cite",quote.source!);
+    } else {
+      await expect(region.locator("figcaption")).toHaveCount(0);
+      await expect(region.getByRole("link")).toHaveCount(0);
+    }
+  }
+  // The longest saying wraps on a phone without overflow and stays above the fold.
+  const longestDay = days.reduce((a,b)=>{ const size = (d: string) => dailyQuote(d).text.length + (dailyQuote(d).author ? attribution(dailyQuote(d)).length : 0); return size(b) > size(a) ? b : a; });
   await page.setViewportSize({width:390,height:844});
-  await quoteText(page).scrollIntoViewIfNeeded();
-  await expect(quoteText(page)).toBeVisible();
+  await page.clock.setFixedTime(istNoon(longestDay));
+  await page.reload();
+  await expect(quoteText(page)).toHaveText(dailyQuote(longestDay).text);
+  await expect(region.locator("figcaption")).toHaveText(attribution(dailyQuote(longestDay)));
+  const box = (await region.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(box.y + box.height).toBeLessThan(844 / 2);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
 });
 test("daily encouragement changes at IST midnight while open and catches up when a suspended tab resumes", async ({page}) => {
@@ -367,21 +414,21 @@ test("daily encouragement changes at IST midnight while open and catches up when
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.clock.install({time:new Date("2026-12-31T18:28:30.000Z")});
   await page.goto("/");
-  const figure = page.getByRole("figure",{name:"Daily encouragement"});
-  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-31"));
+  const region = quoteRegion(page);
+  await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-31").text);
   await page.clock.runFor(120_000);
-  await expect(figure).toHaveAttribute("data-day","2027-01-01");
-  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01"));
+  await expect(region).toHaveAttribute("data-day","2027-01-01");
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01").text);
   await page.clock.pauseAt(new Date("2026-12-31T18:45:00.000Z"));
   await page.clock.setSystemTime(new Date("2027-01-02T03:30:00.000Z"));
   await page.waitForTimeout(250);
-  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01"));
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-01").text);
   await page.evaluate(()=>document.dispatchEvent(new Event("visibilitychange")));
-  await expect(figure).toHaveAttribute("data-day","2027-01-02");
-  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-02"));
+  await expect(region).toHaveAttribute("data-day","2027-01-02");
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-02").text);
   await page.clock.setSystemTime(new Date("2027-01-02T18:30:05.000Z"));
   await page.evaluate(()=>dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
-  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-03"));
+  await expect(quoteText(page)).toHaveText(dailyQuote("2027-01-03").text);
   expect(indiaDay(Date.parse("2027-01-02T18:30:05.000Z"))).toBe("2027-01-03");
 });
 test("legacy direct, referral and Both share one record and preserve history through method changes", async ({page}) => {
@@ -516,6 +563,8 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await page.getByRole("button",{name:/Continue with Google/}).click();
   await expect(page.getByRole("heading",{name:"New openings for today"})).toBeVisible();
+  await expect(quoteText(page)).toHaveText(dailyQuote(day).text);
+  expect(await quoteRegion(page).evaluate(aside=>!aside.closest("main") && !aside.closest("footer") && !!(aside.compareDocumentPosition(document.querySelector("main")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   const section = page.locator(".new-section");
   await expect(section.locator(".job-row")).toHaveCount(newJobs.length);
   await expect(page.locator(".job-row")).toHaveCount(entries.length);

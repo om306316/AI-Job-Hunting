@@ -49,3 +49,11 @@ SOFTWARE.
 
 The searchable pickers use `cmdk`, `@radix-ui/react-popover` and `@radix-ui/react-select`
 (all MIT licensed), installed from npm and listed in `package.json`.
+
+## Daily encouragement sayings
+
+The famous sayings in `src/quotes.ts` are short excerpts from works and translations first
+published before 1929 (Legge, Arnold, Higginson, Gummere and the authors' own English texts).
+They are in the public domain in the United States. Each one names its author, work and passage,
+and links to the Project Gutenberg or Wikisource text it was checked against. No modern
+copyrighted quotations or translations are included.

@@ -938,10 +938,23 @@ short and are disabled under `prefers-reduced-motion`.
 
 A faint accent glow and dot grid sit behind the header only, in both themes.
 They are CSS layers that ignore clicks and fade out before the listings, which
-stay on solid surfaces. The page footer, outside the main content, shows one
-short original **Daily encouragement** line. It is picked locally from a fixed
-list (`site/src/quotes.ts`) by the India Standard Time calendar day, so every
-viewer sees the same line all day. It changes at IST midnight while the page is
+stay on solid surfaces.
+
+A compact **Daily encouragement** strip sits just below the header, above the
+main content, on both the sign-in page and the workspace. It is not repeated in
+the footer. The list in `site/src/quotes.ts` mixes the short original lines with
+public-domain sayings by Lao-tzu, Confucius, the Bhagavad Gita, Seneca,
+Epictetus, Shakespeare, Franklin, Samuel Johnson, Emerson, Thoreau, Booker T.
+Washington, Tagore, Vivekananda and Helen Keller. No two sayings fall on
+consecutive days. Each saying shows its author, work, passage and translator,
+and links to the public-domain text on Project Gutenberg or Wikisource. Every
+saying was checked word for word against that text, allowing only for quote
+marks, dashes, line breaks and trailing punctuation. Well-known quotes that the
+sources do not support were left out, for example Gandhi's "Be the change" and
+Aristotle's "We are what we repeatedly do".
+
+The line is picked locally by the India Standard Time calendar day, so every
+viewer sees the same one all day. It changes at IST midnight while the page is
 open, and also when a sleeping or background tab is reopened. No quote service,
 database write or schedule is involved.
 
