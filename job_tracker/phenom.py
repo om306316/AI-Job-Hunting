@@ -166,6 +166,9 @@ def _detail(job, http, cached_page=None):
 
 
 def verify(job, http, cached_page=None):
+    if job.company != "eBay":
+        from .phenom_tenants import verify as verify_tenant
+        return verify_tenant(http.company, job, http, cached_page)
     _detail(job, http, cached_page)
     if not admissible(job):
         return False
@@ -182,6 +185,9 @@ def _notice(http, message, kind="incomplete_enumeration"):
 
 
 def inventory(company, http):
+    if company.name != "eBay":
+        from .phenom_tenants import inventory as inventory_tenant
+        return inventory_tenant(company, http)
     _scope(company)
     final, raw = http.get(SEARCH)
     if canonical(final) != SEARCH:

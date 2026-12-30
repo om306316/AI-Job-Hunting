@@ -2300,12 +2300,15 @@
     {
       "company": "HPE",
       "career_url": "https://careers.hpe.com/us/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "HPE1US",
       "additional_urls": [],
       "discovery_reference": "https://careers.hpe.com/",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "Official Phenom India inventory is enumerated and filtered by each record's country; duplicate IDs are deduplicated.",
+        "Latest read-only run was incomplete: 319 India records seen, 0 eligible; exact Workday applications included non-applicable requisitions and an HTTP 403, so coverage is not complete."
+      ]
     },
     {
       "company": "Workday",
@@ -2620,12 +2623,15 @@
     {
       "company": "Jupiter",
       "career_url": "https://jupiter.keka.com/careers",
-      "reader": "portal",
-      "board": null,
+      "reader": "keka",
+      "board": "b5279857-cf81-4dde-a215-fc48957ee2b5",
       "additional_urls": [],
       "discovery_reference": "https://jupiter.money/careers/",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "Official Keka career portal identifies the employer as Jupiter Money and publishes the configured portal GUID.",
+        "The active public feed returned 8 postings; its published array has no separate total. Cloud verification determines current completeness."
+      ]
     },
     {
       "company": "Slice",
@@ -2940,12 +2946,15 @@
     {
       "company": "Hugging Face",
       "career_url": "https://huggingface.co/JOIN-US",
-      "reader": "portal",
-      "board": null,
+      "reader": "workable",
+      "board": "huggingface",
       "additional_urls": [],
       "discovery_reference": "https://huggingface.co/join-us",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "Hugging Face's official careers page links to its Workable account.",
+        "The current public Workable feed returned 9 active postings, none located in India; no eligible India opening was found in that snapshot."
+      ]
     },
     {
       "company": "DataRobot",
@@ -3080,12 +3089,15 @@
     {
       "company": "Nference",
       "career_url": "https://nference.keka.com/careers",
-      "reader": "portal",
-      "board": null,
+      "reader": "keka",
+      "board": "ebcb8808-c268-4a6d-a493-192d50dde0b7",
       "additional_urls": [],
       "discovery_reference": "https://nference.com/careers",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "The employer-hosted Keka portal publishes the configured portal GUID and identifies Nference.",
+        "The active public feed returned 3 postings; none passed the conservative software-engineering level criteria in the local snapshot."
+      ]
     },
     {
       "company": "Qure.ai",
@@ -3100,12 +3112,15 @@
     {
       "company": "Haptik",
       "career_url": "https://haptik.freshteam.com/jobs",
-      "reader": "portal",
+      "reader": "freshteam",
       "board": null,
       "additional_urls": [],
       "discovery_reference": "https://www.haptik.ai/careers",
-      "discovery_status": "portal_only_or_blocked",
-      "known_scope_or_blockers": []
+      "discovery_status": "verified_native_inventory",
+      "known_scope_or_blockers": [
+        "The official Haptik careers page links to its Freshteam public job feed.",
+        "Live cloud verification returned 16 postings, 1 confirmed and 1 needing review."
+      ]
     },
     {
       "company": "Mad Street Den",
@@ -3294,16 +3309,15 @@
     },
     {
       "company": "Renesas Electronics",
-      "career_url": "https://www.renesas.com/en/about/careers",
-      "reader": "portal",
-      "board": null,
+      "career_url": "https://jobs.renesas.com/",
+      "reader": "smartrecruiters",
+      "board": "RenesasElectronics",
       "additional_urls": [],
       "discovery_reference": "https://www.renesas.com/en/about/careers",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official seed returned HTTP 403; no bypass or repeated request.",
-        "Follow-up https://jobs.renesas.com/ returned HTTP 403; not retried.",
-        "VERIFICATION FAILED: no usable official careers page plus employer-linked inventory chain could be established within this bounded research. Retain only as an unverified official-seed candidate."
+        "The official Renesas careers page links to jobs.renesas.com and the RenesasElectronics SmartRecruiters board.",
+        "Live cloud verification returned 111 India postings, 3 confirmed and 1 needing review."
       ]
     },
     {
@@ -3517,13 +3531,14 @@
     {
       "company": "Procter & Gamble",
       "career_url": "https://www.pgcareers.com/in/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "PGBPGNGLOBAL",
       "additional_urls": [],
       "discovery_reference": "https://www.pgcareers.com/",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official employer careers portal verified only; no supported generic ATS board/feed established. Conservative portal fallback, not a working structured inventory claim."
+        "Official Phenom feed is enumerated and filtered by each record's country; Workday application status is checked for exact requisitions.",
+        "Latest read-only run was incomplete: 32 India records seen and 1 eligible; two India records lacked required title metadata."
       ]
     },
     {
@@ -3563,37 +3578,40 @@
     {
       "company": "ABB",
       "career_url": "https://careers.abb/global/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "ABB1GLOBAL",
       "additional_urls": [],
       "discovery_reference": "https://careers.abb/global/en",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official employer careers portal verified only; no supported generic ATS board/feed established. Conservative portal fallback, not a working structured inventory claim."
+        "Official Phenom feed is enumerated and filtered by each record's country; Workday application status is checked for exact requisitions.",
+        "Latest read-only run was incomplete: 88 India records seen and 1 eligible; one record lacked required title metadata."
       ]
     },
     {
       "company": "Philips",
       "career_url": "https://www.careers.philips.com/in/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "PHILUS",
       "additional_urls": [],
       "discovery_reference": "https://www.careers.philips.com/",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official employer careers portal verified only; no supported generic ATS board/feed established. Conservative portal fallback, not a working structured inventory claim."
+        "Official Phenom feed is enumerated and filtered by each record's country; student siteType rows are excluded and Workday application status is checked for exact requisitions.",
+        "Latest read-only run was incomplete: 77 India records seen, 0 eligible; one record lacked required title metadata."
       ]
     },
     {
       "company": "Thermo Fisher Scientific",
       "career_url": "https://jobs.thermofisher.com/global/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "TFSCGLOBAL",
       "additional_urls": [],
       "discovery_reference": "https://jobs.thermofisher.com/",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official employer careers portal verified only; no supported generic ATS board/feed established. Conservative portal fallback, not a working structured inventory claim."
+        "Official Phenom feed is enumerated and filtered by each record's country; Workday application status is checked for exact requisitions.",
+        "Latest read-only run was incomplete: 232 India records seen and 0 eligible; multiple exact-detail records lacked required title or application verification metadata."
       ]
     },
     {
@@ -3684,13 +3702,13 @@
     {
       "company": "Cencora",
       "career_url": "https://careers.cencora.com/us/en",
-      "reader": "portal",
-      "board": null,
+      "reader": "phenom",
+      "board": "CHKCENUS",
       "additional_urls": [],
       "discovery_reference": "https://www.cencora.com/careers",
-      "discovery_status": "portal_only_or_blocked",
+      "discovery_status": "verified_native_inventory",
       "known_scope_or_blockers": [
-        "Official employer careers portal verified only; no supported generic ATS board/feed established. Conservative portal fallback, not a working structured inventory claim."
+        "Official Phenom feed was completely enumerated and filtered by each record's country; 84 India records seen and 0 eligible in the latest read-only run."
       ]
     },
     {

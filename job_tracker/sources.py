@@ -27,7 +27,7 @@ ATS_HOSTS = {
     "boards.greenhouse.io", "job-boards.greenhouse.io", "job-boards.eu.greenhouse.io",
     "boards-api.greenhouse.io", "jobs.lever.co", "api.lever.co",
     "jobs.ashbyhq.com", "api.ashbyhq.com", "jobs.smartrecruiters.com",
-    "careers.smartrecruiters.com", "api.smartrecruiters.com",
+    "careers.smartrecruiters.com", "api.smartrecruiters.com", "apply.workable.com",
 }
 
 
@@ -352,6 +352,12 @@ def application_page(job, http):
 
 
 def verify(job, http, cached_page=None, fresh_metadata=None):
+    if job.source_kind == "workable":
+        from .workable import verify as verify_workable
+        return verify_workable(job, http, cached_page)
+    if job.source_kind == "keka":
+        from .keka import verify as verify_keka
+        return verify_keka(job, http, cached_page)
     if job.source_kind == "phenom":
         from .phenom import verify as verify_phenom
         return verify_phenom(job, http, cached_page)
@@ -1501,6 +1507,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
         coverage.scope = "india_country_filter"
     elif company.kind == "thoughtworks":
         coverage.scope = "published_array_without_total"
+    elif company.kind in ("workable", "keka"):
+        coverage.scope = "published_array_without_total"
     elif company.kind == "quadeye":
         coverage.scope = "published_proxy_without_total"
     elif company.kind == "juspay":
@@ -1577,6 +1585,14 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             from .freshteam import inventory
             jobs, source = inventory(company, http)
             complete, errors = True, []
+        elif company.kind == "workable":
+            from .workable import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
+        elif company.kind == "keka":
+            from .keka import inventory
+            jobs, source = inventory(company, http)
+            complete, errors = True, []
         elif company.kind == "phenom":
             from .phenom import inventory
             jobs, source = inventory(company, http)
@@ -1588,6 +1604,8 @@ def collect(company: Company, timeout=20, max_pages=100, http=None) -> Coverage:
             complete, errors = True, []
         else:
             jobs, source, complete, errors = portal(company, http, max_pages)
+        if company.kind == "phenom":
+            coverage.scope = getattr(http, "coverage_scope", coverage.scope)
         errors.extend(getattr(http, "discovery_errors", []))
         if getattr(http, "discovery_errors", []):
             complete = False
