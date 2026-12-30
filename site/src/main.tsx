@@ -334,19 +334,22 @@ function App() {
   const waiting = requested && (!meta.lastRequest || requested.toMillis() > new Date(meta.lastRequest).getTime());
   const workspaceReady = !loading && !workspaceError && !!meta.lastRefreshed;
   const quote = dailyQuote(day);
-  return <div className="shell">
-    <header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/job-radar.svg" alt="" width="36" height="36"/>Job Radar<span className="brand-note">A LITTLE CLOSER.</span></a>
-      <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme"><ThemeIcon width={18} height={18}/></button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
-    </header>
+  const encouragement = (
     <aside className="daily-quote" aria-labelledby="daily-quote-label" data-day={day}>
       <span id="daily-quote-label" className="daily-quote-label"><span className="dot"/>Daily encouragement</span>
       <figure>
         <blockquote cite={quote.source}><p>{quote.text}</p></blockquote>
-        {quote.author && <figcaption>— {quote.author}, <cite>{quote.source
+        <figcaption>— {quote.author ? <>{quote.author}, <cite>{quote.source
           ? <a href={quote.source} target="_blank" rel="noopener noreferrer" title="Read the public-domain source">{quote.work}</a> : quote.work}</cite>
-          {quote.locator && `, ${quote.locator}`}{quote.translator && ` · tr. ${quote.translator}`}</figcaption>}
+          {quote.locator && `, ${quote.locator}`}{quote.translator && ` · tr. ${quote.translator}`}</> : "Job Radar original"}</figcaption>
       </figure>
     </aside>
+  );
+  return <div className="shell">
+    <header className="topbar"><a className="brand" href="/"><img className="brand-mark" src="/job-radar.svg" alt="" width="36" height="36"/>Job Radar<span className="brand-note">A LITTLE CLOSER.</span></a>
+      <div className="top-actions"><button className="icon-button" onClick={theme} aria-label="Toggle color theme"><ThemeIcon width={18} height={18}/></button>{user && <button className="quiet" onClick={() => signOut(connection!.auth)}>Sign out</button>}</div>
+    </header>
+    {(!user || !workspaceReady) && encouragement}
     {!user ? <main className="sign-in">
       <span className="eyebrow"><span className="dot"/> YOUR NEXT CHAPTER</span>
       <h1>Good work deserves<br/><span>a great next move.</span></h1>
@@ -378,8 +381,9 @@ function App() {
         <button aria-pressed={tab === "jobs"} className={tab === "jobs" ? "active" : ""} onClick={() => setTab("jobs")}>Jobs <span>{open.length}</span></button>
         <button aria-pressed={tab === "applied"} className={tab === "applied" ? "active" : ""} onClick={() => setTab("applied")}>Applied <span>{directApplied.length}</span></button>
         <button aria-pressed={tab === "referral"} className={tab === "referral" ? "active" : ""} onClick={() => setTab("referral")}>Referral applied <span>{referralApplied.length}</span></button>
-      </nav></div>
+      </nav>
       <p className="tracking-note">Mark Applied (direct), Referral applied, or Both to update this tracker only. Use Apply on official site to apply externally; no applications or referral messages are sent here. Remove listing hides a row from this workspace's Jobs view without marking the employer's opening closed or deleting your history. Undo is available after removal. Hide next to Company keeps that company out of Jobs until you show it again from Hidden companies.</p>
+      {encouragement}</div>
       <div className={"job-filters" + (tab === "jobs" ? "" : " search-only")} role="group" aria-label={tab === "jobs" ? "Search and filter jobs" : "Search applications"}>
         <div className="search-field" role="search"><label htmlFor="job-search">Search job ID or title</label>
           <div className="search"><SearchIcon className="search-icon"/><input id="job-search" ref={searchInput} type="search" autoComplete="off" spellCheck={false}

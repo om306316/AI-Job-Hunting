@@ -940,9 +940,11 @@ A faint accent glow and dot grid sit behind the header only, in both themes.
 They are CSS layers that ignore clicks and fade out before the listings, which
 stay on solid surfaces.
 
-A compact **Daily encouragement** strip sits just below the header, above the
-main content, on both the sign-in page and the workspace. It is not repeated in
-the footer. The list in `site/src/quotes.ts` mixes the short original lines with
+The workspace shows **Daily encouragement** to the right of the job tabs and
+tracking instructions, or below the instructions on narrow screens. Before the
+workspace is ready (including on the sign-in page), the quote appears below the
+header instead. The list in `site/src/quotes.ts` mixes lines credited as
+“Job Radar original” with
 public-domain sayings by Lao-tzu, Confucius, the Bhagavad Gita, Seneca,
 Epictetus, Shakespeare, Franklin, Samuel Johnson, Emerson, Thoreau, Booker T.
 Washington, Tagore, Vivekananda and Helen Keller. No two sayings fall on

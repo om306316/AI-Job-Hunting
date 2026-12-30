@@ -345,7 +345,7 @@ test("decorative background stays behind content, never intercepts clicks, overf
   await page.emulateMedia({reducedMotion:"reduce"});
   expect(await animation()).toBe("none");
 });
-test("daily encouragement sits under the header above main, not in the footer, attributes sayings and stays the same within an IST day", async ({page}) => {
+test("daily encouragement stays under the sign-in header, credits its source and stays the same within an IST day", async ({page}) => {
   await emulatorConfig(page);
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.clock.setFixedTime(new Date("2026-12-02T18:30:00.000Z"));
@@ -375,7 +375,7 @@ test("daily encouragement sits under the header above main, not in the footer, a
   await page.clock.setFixedTime(new Date("2026-12-03T18:30:00.000Z"));
   await page.reload();
   await expect(quoteText(page)).toHaveText(dailyQuote("2026-12-04").text);
-  // A famous saying shows its author, work, locator and translator with a link to the public-domain text; an original line shows none.
+  // Only public-domain sayings link out; original lines credit the site.
   const days = istDaysFrom("2026-12-03", DAILY_QUOTES.length);
   const sayingDay = days.find(day => dailyQuote(day).author)!, originalDay = days.find(day => !dailyQuote(day).author)!;
   for (const day of [sayingDay, originalDay]) {
@@ -392,7 +392,7 @@ test("daily encouragement sits under the header above main, not in the footer, a
       await expect(link).toHaveAttribute("rel","noopener noreferrer");
       await expect(region.locator("blockquote")).toHaveAttribute("cite",quote.source!);
     } else {
-      await expect(region.locator("figcaption")).toHaveCount(0);
+      await expect(region.locator("figcaption")).toHaveText("— Job Radar original");
       await expect(region.getByRole("link")).toHaveCount(0);
     }
   }
@@ -408,6 +408,49 @@ test("daily encouragement sits under the header above main, not in the footer, a
   expect(box.x + box.width).toBeLessThanOrEqual(390);
   expect(box.y + box.height).toBeLessThan(844 / 2);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(390);
+});
+test("daily encouragement sits beside the job views or below their instructions on a phone", async ({page}, testInfo) => {
+  await put("privateConfig","owner",{email:"owner@example.com"});
+  await put("trackerMeta","status",{syncSchema:1,lastRefreshed:"2026-12-03T02:00:00Z"});
+  const day = istDaysFrom("2026-12-03", DAILY_QUOTES.length)
+    .filter(day => dailyQuote(day).author)
+    .sort((a,b) => dailyQuote(b).text.length - dailyQuote(a).text.length)[0];
+  const quote = dailyQuote(day);
+  await page.clock.setFixedTime(istNoon(day));
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await emulatorConfig(page);
+  await page.goto("/");
+  await page.getByRole("button",{name:/Continue with Google/}).click();
+  const nav = page.getByRole("navigation",{name:"Job views"});
+  const region = quoteRegion(page);
+  for (const name of [/^Jobs /, /^Applied /, /^Referral applied /]) {
+    await nav.getByRole("button",{name}).click();
+    await expect(region).toHaveCount(1);
+    await expect(page.getByRole("main").getByRole("complementary",{name:"Daily encouragement"})).toBeVisible();
+    await expect(quoteText(page)).toHaveText(quote.text);
+    await expect(region.locator("figcaption")).toHaveText(attribution(quote));
+    await expect(region.getByRole("link",{name:quote.work})).toHaveAttribute("href",quote.source!);
+  }
+  await nav.getByRole("button",{name:/^Jobs /}).click();
+  for (const width of [1440,320]) {
+    await page.setViewportSize({width,height:900});
+    const tabs = (await nav.boundingBox())!, note = (await page.locator(".tracking-note").boundingBox())!;
+    const box = (await region.boundingBox())!, filters = (await page.getByRole("group",{name:"Search and filter jobs"}).boundingBox())!;
+    if (width === 1440) {
+      expect(box.x).toBeGreaterThanOrEqual(Math.max(tabs.x + tabs.width, note.x + note.width));
+      expect(box.y).toBeLessThan(note.y + note.height);
+    } else {
+      expect(box.y).toBeGreaterThanOrEqual(note.y + note.height);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width);
+    }
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y + box.height).toBeLessThanOrEqual(filters.y);
+    await expect(quoteText(page)).toHaveCSS("font-weight","600");
+    await expect(region.locator("figcaption")).toHaveCSS("font-weight","600");
+    await page.locator(".workspace-bar").screenshot({path:testInfo.outputPath(`quote-${width}.png`)});
+    await page.getByRole("button",{name:"Toggle color theme"}).click();
+  }
 });
 test("daily encouragement changes at IST midnight while open and catches up when a suspended tab resumes", async ({page}) => {
   await emulatorConfig(page);
@@ -564,7 +607,6 @@ test("owner flows, live sections, persistence, mobile and reduced motion", async
   await page.getByRole("button",{name:/Continue with Google/}).click();
   await expect(page.getByRole("heading",{name:"New openings for today"})).toBeVisible();
   await expect(quoteText(page)).toHaveText(dailyQuote(day).text);
-  expect(await quoteRegion(page).evaluate(aside=>!aside.closest("main") && !aside.closest("footer") && !!(aside.compareDocumentPosition(document.querySelector("main")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true);
   const section = page.locator(".new-section");
   await expect(section.locator(".job-row")).toHaveCount(newJobs.length);
   await expect(page.locator(".job-row")).toHaveCount(entries.length);
